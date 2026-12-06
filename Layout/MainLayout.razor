@@ -1,0 +1,29 @@
+@inherits LayoutComponentBase
+
+<div class="app-shell">
+    <aside class="desktop-sidebar">
+        <NavMenu />
+        <div class="sidebar-footer">
+            <span class="offline-dot"></span>
+            <span>Ready for your next session</span>
+        </div>
+    </aside>
+
+    <main class="main-content">
+        <header class="mobile-header">
+            <a class="brand" href="" aria-label="RepForge dashboard">
+                <span class="brand-mark">R</span>
+                <span>RepForge</span>
+            </a>
+            <span class="profile-chip" aria-label="Your profile">A</span>
+        </header>
+
+        <div class="content-frame">
+            @Body
+        </div>
+    </main>
+
+    <nav class="mobile-nav" aria-label="Main navigation">
+        <NavMenu IsMobile="true" />
+    </nav>
+</div>

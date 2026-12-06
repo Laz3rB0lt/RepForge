@@ -1,0 +1,541 @@
+@page "/progress"
+@inject TrainingDataStore Store
+
+<PageTitle>Progress | RepForge</PageTitle>
+
+<section class="feature-page">
+    <header class="page-heading">
+        <div><p class="eyebrow">YOUR NUMBERS, YOUR STORY</p><h1>Progress<span class="accent">.</span></h1><p class="muted">Review climbing grades and strength progress separately.</p></div>
+    </header>
+
+    @if (IsLoading)
+    {
+        <p class="muted">Loading your training history…</p>
+    }
+    else if (!string.IsNullOrEmpty(ErrorMessage))
+    {
+        <p class="feedback feedback-error" role="alert">@ErrorMessage</p>
+    }
+    else if (Data is not null)
+    {
+        <div class="stat-grid progress-stats">
+            <article class="stat-card"><span class="stat-icon red-icon">↗</span><div><p class="stat-label">BOULDER SESSIONS</p><p class="stat-value">@BoulderingSessions.Count</p></div><span class="stat-note">Bouldering only</span></article>
+            <article class="stat-card"><span class="stat-icon amber-icon">↑</span><div><p class="stat-label">ROPE SESSIONS</p><p class="stat-value">@RopeSessions.Count</p></div><span class="stat-note">Lead + top rope</span></article>
+            <article class="stat-card"><span class="stat-icon green-icon">⌁</span><div><p class="stat-label">WORKOUTS</p><p class="stat-value">@WorkoutEntries.Count</p></div><span class="stat-note">@TotalSets total sets recorded</span></article>
+        </div>
+
+        <section class="panel progress-panel climbing-progress-panel" aria-labelledby="climbing-progress-title">
+            <div class="section-heading">
+                <div><p class="eyebrow">INDIVIDUAL CLIMBS</p><h2 id="climbing-progress-title">Climbing progression</h2></div>
+                <div class="filter-row">
+                    <label class="sr-only" for="climb-discipline-filter">Climbing discipline</label>
+                    <select id="climb-discipline-filter" class="form-control filter-control" value="@ClimbingDisciplineFilter" @onchange="ChangeClimbingDiscipline">
+                        <option value="Bouldering">Bouldering</option>
+                        <option value="Rope">Rope climbing</option>
+                    </select>
+                    <label class="sr-only" for="climb-range-filter">Climbing date range</label>
+                    <select id="climb-range-filter" class="form-control filter-control" @bind="ClimbRangeDays">
+                        <option value="30">Last 30 days</option>
+                        <option value="90">Last 90 days</option>
+                        <option value="365">Last year</option>
+                        <option value="0">All time</option>
+                    </select>
+                </div>
+            </div>
+            @if (FilteredClimbs.Count == 0)
+            {
+                <div class="empty-state"><p>No individual @ClimbingDisciplineLabel.ToLowerInvariant() climbs in this date range. Add climb details to a session to see send rate and grade progression.</p></div>
+            }
+            else
+            {
+                <div class="personal-record-grid climbing-record-grid">
+                    <article class="personal-record-card">
+                        <span>CLIMBS LOGGED</span>
+                        <strong>@FilteredClimbs.Count</strong>
+                        <p>@ClimbingDisciplineLabel · selected range</p>
+                    </article>
+                    <article class="personal-record-card">
+                        <span>COMPLETED</span>
+                        <strong>@CompletedClimbCount / @FilteredClimbs.Count</strong>
+                        <p>@CompletionRate.ToString("0")% completion rate</p>
+                    </article>
+                    <article class="personal-record-card">
+                        <span>@(ClimbingDisciplineFilter == "Bouldering" ? "FLASH RATE" : "FALLS RECORDED")</span>
+                        <strong>@(ClimbingDisciplineFilter == "Bouldering" ? $"{FlashRate.ToString("0")}%"
+                            : TotalFalls.ToString())</strong>
+                        <p>@(ClimbingDisciplineFilter == "Bouldering" ? $"{FlashCount} flash(es) of {FilteredClimbs.Count} climbs" : "Lead and top-rope sessions")</p>
+                    </article>
+                    <article class="personal-record-card">
+                        <span>HIGHEST COMPLETED GRADE</span>
+                        <strong>@HighestCompletedGrade</strong>
+                        <p>@(ClimbingDisciplineFilter == "Bouldering" ? "Fontainebleau" : "French sport")</p>
+                    </article>
+                </div>
+
+                <div class="climbing-grade-chart-panel">
+                    <div><p class="eyebrow">COMPLETED CLIMBS</p><h3>@ClimbingDisciplineLabel grade progression</h3></div>
+                    @if (GradeChartPoints.Count == 0)
+                    {
+                        <p class="muted">No completed climbs with a recognized standard grade in this range. Grades are still saved in your log.</p>
+                    }
+                    else
+                    {
+                        <div class="exercise-chart" role="img" aria-label="@ClimbingChartDescription">
+                            <svg viewBox="0 0 600 205" preserveAspectRatio="none" aria-hidden="true">
+                                <line x1="38" y1="164" x2="582" y2="164" class="chart-axis-line" />
+                                <line x1="38" y1="24" x2="38" y2="164" class="chart-axis-line" />
+                                <polyline points="@ClimbingChartCoordinates" class="exercise-chart-line" />
+                                @foreach (var point in GradeChartPoints)
+                                {
+                                    <circle cx="@point.X" cy="@point.Y" r="5" class="exercise-chart-point">
+                                        <title>@point.Description</title>
+                                    </circle>
+                                }
+                            </svg>
+                            <div class="exercise-chart-dates"><span>@GradeChartPoints[0].Date.ToString("MMM d")</span><span>@GradeChartPoints[^1].Date.ToString("MMM d")</span></div>
+                        </div>
+                    }
+                </div>
+
+                <div class="exercise-session-history climbing-session-history">
+                    <h3>Recent climbs</h3>
+                    <div class="exercise-session-list">
+                        @foreach (var climb in RecentClimbs)
+                        {
+                            <article class="climbing-result-row">
+                                <div class="climbing-result-main">
+                                    <strong>@climb.Grade · @ClimbOutcomeLabel(climb.Outcome)</strong>
+                                    <span>@climb.Date.ToString("MMM d, yyyy") · @ClimbingRecordDiscipline(climb.Discipline) · @climb.Attempts attempt(s)@(ClimbingDisciplineFilter == "Rope" ? $" · {climb.Falls} fall(s)" : string.Empty)</span>
+                                </div>
+                                @if (climb.TechniqueTags.Count > 0)
+                                {
+                                    <span class="session-climb-tags">@string.Join(" · ", climb.TechniqueTags)</span>
+                                }
+                                @if (!string.IsNullOrWhiteSpace(climb.Notes))
+                                {
+                                    <span class="session-climb-note">@climb.Notes</span>
+                                }
+                            </article>
+                        }
+                    </div>
+                </div>
+            }
+        </section>
+
+        <section class="panel progress-panel exercise-progress-panel" aria-labelledby="exercise-progress-title">
+            <div class="section-heading">
+                <div><p class="eyebrow">CALISTHENICS</p><h2 id="exercise-progress-title">Exercise progression</h2></div>
+                @if (AvailableExercises.Count > 0)
+                {
+                    <div class="filter-row">
+                        <label class="sr-only" for="exercise-filter">Exercise</label>
+                        <select id="exercise-filter" class="form-control filter-control" value="@SelectedExercise" @onchange="ChangeExercise">
+                            @foreach (var exercise in AvailableExercises)
+                            {
+                                <option value="@exercise">@exercise</option>
+                            }
+                        </select>
+                        <label class="sr-only" for="exercise-range-filter">Exercise date range</label>
+                        <select id="exercise-range-filter" class="form-control filter-control" @bind="ExerciseRangeDays">
+                            <option value="30">Last 30 days</option>
+                            <option value="90">Last 90 days</option>
+                            <option value="365">Last year</option>
+                            <option value="0">All time</option>
+                        </select>
+                    </div>
+                }
+            </div>
+            @if (AvailableExercises.Count == 0)
+            {
+                <div class="empty-state"><p>No completed exercise sets yet. Log a workout with exercise details and mark sets complete to see your progress.</p></div>
+            }
+            else
+            {
+                <div class="personal-record-grid">
+                    <article class="personal-record-card">
+                        <span>BEST SET</span>
+                        <strong>@(BestRepetitionRecord is null ? "—" : $"{BestRepetitionRecord.BestRepetitions}{(BestRepetitionRecord.PerSide ? " / side" : " reps")}")</strong>
+                        <p>@RecordDate(BestRepetitionRecord)</p>
+                    </article>
+                    <article class="personal-record-card">
+                        <span>LONGEST HOLD</span>
+                        <strong>@(BestHoldRecord is null ? "—" : $"{BestHoldRecord.BestHoldSeconds}s")</strong>
+                        <p>@RecordDate(BestHoldRecord)</p>
+                    </article>
+                    <article class="personal-record-card">
+                        <span>MOST REPS IN A SESSION</span>
+                        <strong>@(BestVolumeRecord is null ? "—" : $"{BestVolumeRecord.RepetitionVolume}")</strong>
+                        <p>@RecordDate(BestVolumeRecord)</p>
+                    </article>
+                </div>
+
+                @if (FilteredExerciseSessions.Count == 0)
+                {
+                    <div class="empty-state"><p>No completed sets for @SelectedExercise in this date range. Try a wider range or keep logging your sessions.</p></div>
+                }
+                else
+                {
+                    <div class="exercise-chart-panel">
+                        <div class="exercise-chart-heading">
+                            <div><p class="eyebrow">SESSION BY SESSION</p><h3>@MetricTitle</h3></div>
+                            <label class="chart-metric-select">
+                                <span class="sr-only">Chart metric</span>
+                                <select class="form-control filter-control" value="@SelectedMetric" @onchange="ChangeMetric">
+                                    @foreach (var metric in AvailableMetrics)
+                                    {
+                                        <option value="@metric.Value">@metric.Label</option>
+                                    }
+                                </select>
+                            </label>
+                        </div>
+                        <div class="exercise-chart" role="img" aria-label="@ChartDescription">
+                            <svg viewBox="0 0 600 205" preserveAspectRatio="none" aria-hidden="true">
+                                <line x1="38" y1="164" x2="582" y2="164" class="chart-axis-line" />
+                                <line x1="38" y1="24" x2="38" y2="164" class="chart-axis-line" />
+                                <polyline points="@ChartCoordinates" class="exercise-chart-line" />
+                                @foreach (var point in ChartPoints)
+                                {
+                                    <circle cx="@point.X" cy="@point.Y" r="5" class="exercise-chart-point">
+                                        <title>@point.Description</title>
+                                    </circle>
+                                }
+                            </svg>
+                            @if (FilteredExerciseSessions.Count > 0)
+                            {
+                                <div class="exercise-chart-dates"><span>@ChartExerciseSessions[0].Date.ToString("MMM d")</span><span>@ChartExerciseSessions[^1].Date.ToString("MMM d")</span></div>
+                            }
+                        </div>
+                    </div>
+
+                    <div class="exercise-session-history">
+                        <h3>Logged sessions</h3>
+                        <div class="exercise-session-list">
+                            @foreach (var session in FilteredExerciseSessions.OrderByDescending(item => item.Date))
+                            {
+                                <article class="exercise-session-row" @key="session">
+                                    <div><strong>@session.Date.ToString("MMM d, yyyy")</strong><span>@session.WorkoutName</span></div>
+                                    <div class="exercise-session-result"><strong>@BestSetText(session)</strong><span>@session.CompletedSets sets · @session.RepetitionVolume total reps</span></div>
+                                </article>
+                            }
+                        </div>
+                    </div>
+                }
+            }
+        </section>
+
+        <section class="panel progress-panel">
+            <div class="section-heading">
+                <div><p class="eyebrow">ACTIVITY HISTORY</p><h2>Training log</h2></div>
+                <div class="filter-row">
+                    <label class="sr-only" for="activity-filter">Activity</label>
+                    <select id="activity-filter" class="form-control filter-control" @bind="ActivityFilter">
+                        <option value="All">All activities</option>
+                        <option value="Bouldering">Bouldering</option>
+                        <option value="Rope">Rope climbing</option>
+                        <option value="Workout">Workouts</option>
+                    </select>
+                    <label class="sr-only" for="range-filter">Date range</label>
+                    <select id="range-filter" class="form-control filter-control" @bind="RangeDays">
+                        <option value="30">Last 30 days</option>
+                        <option value="90">Last 90 days</option>
+                        <option value="365">Last year</option>
+                        <option value="0">All time</option>
+                    </select>
+                </div>
+            </div>
+            @if (FilteredEntries.Count == 0)
+            {
+                <div class="empty-state"><p>No matching entries in this date range. Log a session to see your progress here.</p></div>
+            }
+            else
+            {
+                <div class="history-list">
+                    @foreach (var entry in FilteredEntries)
+                    {
+                        <article class="history-row">
+                            <div class="recent-icon @(entry.Kind == TrainingKind.Climbing ? "climb-icon" : "strength-icon")">@(entry.Kind == TrainingKind.Climbing ? "↗" : "⌁")</div>
+                            <div class="recent-details">
+                                <div class="recent-title-row"><h3>@EntryTitle(entry)</h3><span class="@(entry.Kind == TrainingKind.Climbing ? "grade-pill" : "volume-pill")">@(entry.Kind == TrainingKind.Climbing ? entry.Grade : $"{entry.DurationMinutes} min")</span></div>
+                                <p>@entry.Date.ToString("MMM d, yyyy") · @EntryDetails(entry)</p>
+                            </div>
+                        </article>
+                    }
+                </div>
+            }
+        </section>
+    }
+</section>
+
+@code {
+    private TrainingData? Data { get; set; }
+    private bool IsLoading { get; set; } = true;
+    private string? ErrorMessage { get; set; }
+    private string ActivityFilter { get; set; } = "All";
+    private int RangeDays { get; set; } = 30;
+    private int ExerciseRangeDays { get; set; } = 365;
+    private string SelectedExercise { get; set; } = string.Empty;
+    private string SelectedMetric { get; set; } = "reps";
+    private IReadOnlyList<ExerciseSessionResult> ExerciseSessions { get; set; } = [];
+    private IReadOnlyList<ClimbingProgressEntry> ClimbingRecords { get; set; } = [];
+    private string ClimbingDisciplineFilter { get; set; } = "Bouldering";
+    private int ClimbRangeDays { get; set; } = 365;
+
+    private List<string> AvailableExercises => ExerciseSessions
+        .Select(session => session.ExerciseName)
+        .Distinct(StringComparer.OrdinalIgnoreCase)
+        .OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
+        .ToList();
+
+    private List<ExerciseSessionResult> SelectedExerciseSessions => ExerciseSessions
+        .Where(session => string.Equals(session.ExerciseName, SelectedExercise, StringComparison.OrdinalIgnoreCase))
+        .OrderBy(session => session.Date)
+        .ToList();
+
+    private List<ExerciseSessionResult> FilteredExerciseSessions => SelectedExerciseSessions
+        .Where(session => ExerciseRangeDays == 0 || session.Date >= DateTime.Today.AddDays(-ExerciseRangeDays + 1))
+        .ToList();
+
+    private List<ExerciseSessionResult> ChartExerciseSessions => FilteredExerciseSessions
+        .Where(session => MetricValue(session) > 0)
+        .ToList();
+
+    private string ClimbingDisciplineLabel => ClimbingDisciplineFilter == "Bouldering" ? "Bouldering" : "Rope climbing";
+
+    private List<ClimbingProgressEntry> FilteredClimbs => ClimbingRecords
+        .Where(climb => ClimbingDisciplineFilter == "Bouldering"
+            ? climb.Discipline == ClimbingDiscipline.Bouldering
+            : climb.Discipline != ClimbingDiscipline.Bouldering)
+        .Where(climb => ClimbRangeDays == 0 || climb.Date >= DateTime.Today.AddDays(-ClimbRangeDays + 1))
+        .OrderBy(climb => climb.Date)
+        .ToList();
+
+    private List<ClimbingProgressEntry> RecentClimbs => FilteredClimbs
+        .OrderByDescending(climb => climb.Date)
+        .Take(20)
+        .ToList();
+
+    private int CompletedClimbCount => FilteredClimbs.Count(climb => climb.Completed);
+    private int FlashCount => FilteredClimbs.Count(climb => climb.Outcome == ClimbOutcome.Flash);
+    private int TotalFalls => FilteredClimbs.Sum(climb => climb.Falls);
+    private double CompletionRate => FilteredClimbs.Count == 0 ? 0 : CompletedClimbCount * 100d / FilteredClimbs.Count;
+    private double FlashRate => FilteredClimbs.Count == 0 ? 0 : FlashCount * 100d / FilteredClimbs.Count;
+    private string HighestCompletedGrade => FilteredClimbs
+        .Where(climb => climb.Completed && climb.GradeRank.HasValue)
+        .OrderByDescending(climb => climb.GradeRank)
+        .Select(climb => climb.Grade)
+        .FirstOrDefault() ?? "—";
+
+    private List<GradeChartPoint> GradeChartPoints
+    {
+        get
+        {
+            var climbs = FilteredClimbs
+                .Where(climb => climb.Completed && climb.GradeRank.HasValue)
+                .TakeLast(40)
+                .ToList();
+            if (climbs.Count == 0) return [];
+
+            var minimum = climbs.Min(climb => climb.GradeRank!.Value);
+            var maximum = climbs.Max(climb => climb.GradeRank!.Value);
+            var range = Math.Max(1, maximum - minimum);
+            return climbs.Select((climb, index) =>
+            {
+                var x = climbs.Count == 1 ? 310 : 42 + (index * 536d / (climbs.Count - 1));
+                var y = maximum == minimum ? 94 : 158 - ((climb.GradeRank!.Value - minimum) / (double)range * 124);
+                return new GradeChartPoint(x, y, climb.Date, $"{climb.Date:MMM d, yyyy}: {climb.Grade}");
+            }).ToList();
+        }
+    }
+
+    private string ClimbingChartCoordinates => string.Join(" ", GradeChartPoints.Select(point =>
+        $"{point.X.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)},{point.Y.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)}"));
+
+    private string ClimbingChartDescription => $"{ClimbingDisciplineLabel} completed climb grades over time, showing {GradeChartPoints.Count} recognized grades.";
+
+    private ExerciseSessionResult? BestRepetitionRecord => SelectedExerciseSessions
+        .Where(session => session.BestRepetitions > 0)
+        .OrderByDescending(session => session.BestRepetitions)
+        .ThenByDescending(session => session.Date)
+        .FirstOrDefault();
+
+    private ExerciseSessionResult? BestHoldRecord => SelectedExerciseSessions
+        .Where(session => session.BestHoldSeconds > 0)
+        .OrderByDescending(session => session.BestHoldSeconds)
+        .ThenByDescending(session => session.Date)
+        .FirstOrDefault();
+
+    private ExerciseSessionResult? BestVolumeRecord => SelectedExerciseSessions
+        .Where(session => session.RepetitionVolume > 0)
+        .OrderByDescending(session => session.RepetitionVolume)
+        .ThenByDescending(session => session.Date)
+        .FirstOrDefault();
+
+    private List<MetricOption> AvailableMetrics
+    {
+        get
+        {
+            var metrics = new List<MetricOption>();
+            if (SelectedExerciseSessions.Any(session => session.BestRepetitions > 0))
+                metrics.Add(new("reps", "Best set reps"));
+            if (SelectedExerciseSessions.Any(session => session.BestHoldSeconds > 0))
+                metrics.Add(new("hold", "Longest hold"));
+            if (SelectedExerciseSessions.Any(session => session.RepetitionVolume > 0))
+                metrics.Add(new("volume", "Total reps"));
+            metrics.Add(new("sets", "Completed sets"));
+            return metrics;
+        }
+    }
+
+    private List<ChartPoint> ChartPoints
+    {
+        get
+        {
+            var sessions = ChartExerciseSessions;
+            if (sessions.Count == 0) return [];
+
+            var values = sessions.Select(MetricValue).ToList();
+            var minimum = values.Min();
+            var maximum = values.Max();
+            var range = Math.Max(1, maximum - minimum);
+            return sessions.Select((session, index) =>
+            {
+                var x = sessions.Count == 1 ? 310 : 42 + (index * 536d / (sessions.Count - 1));
+                var y = maximum == minimum ? 94 : 158 - ((MetricValue(session) - minimum) / (double)range * 124);
+                return new ChartPoint(x, y, $"{session.Date:MMM d, yyyy}: {SessionMetric(session)}");
+            }).ToList();
+        }
+    }
+
+    private string ChartCoordinates => string.Join(" ", ChartPoints.Select(point =>
+        $"{point.X.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)},{point.Y.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)}"));
+
+    private string MetricTitle => SelectedMetric switch
+    {
+        "hold" => "Longest hold per session",
+        "volume" => "Total reps per session",
+        "sets" => "Completed sets per session",
+        _ => "Best set reps per session"
+    };
+
+    private string ChartDescription => $"{SelectedExercise} progress chart showing {MetricTitle.ToLowerInvariant()} across {ChartExerciseSessions.Count} logged sessions.";
+
+    private List<TrainingEntry> BoulderingSessions => Data?.Entries
+        .Where(entry => entry.Kind == TrainingKind.Climbing && entry.Discipline == ClimbingDiscipline.Bouldering).ToList() ?? [];
+    private List<TrainingEntry> RopeSessions => Data?.Entries
+        .Where(entry => entry.Kind == TrainingKind.Climbing && entry.Discipline != ClimbingDiscipline.Bouldering).ToList() ?? [];
+    private List<TrainingEntry> WorkoutEntries => Data?.Entries.Where(entry => entry.Kind == TrainingKind.Workout).ToList() ?? [];
+    private int TotalSets => WorkoutEntries.Sum(entry => entry.Sets);
+
+    private List<TrainingEntry> FilteredEntries => Data?.Entries
+        .Where(IsInRange)
+        .Where(IsSelectedActivity)
+        .OrderByDescending(entry => entry.Date)
+        .ToList() ?? [];
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            Data = await Store.LoadAsync();
+            ExerciseSessions = ExerciseProgressAnalyzer.GetSessions(Data.Entries);
+            ClimbingRecords = ClimbingProgressAnalyzer.GetClimbs(Data.Entries);
+            SelectedExercise = AvailableExercises.FirstOrDefault() ?? string.Empty;
+            EnsureSelectedMetric();
+        }
+        catch (JSException exception) { ErrorMessage = $"Could not load local data: {exception.Message}"; }
+        finally { IsLoading = false; }
+    }
+
+    private void ChangeExercise(ChangeEventArgs args)
+    {
+        SelectedExercise = args.Value?.ToString() ?? string.Empty;
+        EnsureSelectedMetric();
+    }
+
+    private void ChangeClimbingDiscipline(ChangeEventArgs args)
+    {
+        var value = args.Value?.ToString();
+        if (value is "Bouldering" or "Rope")
+            ClimbingDisciplineFilter = value;
+    }
+
+    private void ChangeMetric(ChangeEventArgs args)
+    {
+        var value = args.Value?.ToString();
+        if (AvailableMetrics.Any(metric => metric.Value == value))
+            SelectedMetric = value!;
+    }
+
+    private void EnsureSelectedMetric()
+    {
+        if (!AvailableMetrics.Any(metric => metric.Value == SelectedMetric))
+            SelectedMetric = AvailableMetrics.FirstOrDefault()?.Value ?? "sets";
+    }
+
+    private int MetricValue(ExerciseSessionResult session) => SelectedMetric switch
+    {
+        "hold" => session.BestHoldSeconds,
+        "volume" => session.RepetitionVolume,
+        "sets" => session.CompletedSets,
+        _ => session.BestRepetitions
+    };
+
+    private string SessionMetric(ExerciseSessionResult session) => SelectedMetric switch
+    {
+        "hold" => $"{session.BestHoldSeconds}s",
+        "volume" => $"{session.RepetitionVolume} reps",
+        "sets" => $"{session.CompletedSets} sets",
+        _ => session.BestRepetitions == 0
+            ? $"{session.BestHoldSeconds}s hold"
+            : $"{session.BestRepetitions}{(session.PerSide ? " reps / side" : " reps")}"
+    };
+
+    private static string BestSetText(ExerciseSessionResult session) =>
+        session.BestHoldSeconds > 0 && session.BestRepetitions == 0
+            ? $"{session.BestHoldSeconds}s hold"
+            : $"{session.BestRepetitions}{(session.PerSide ? " reps / side" : " reps")}";
+
+    private static string RecordDate(ExerciseSessionResult? session) =>
+        session is null ? "No completed sets recorded" : $"All-time · {session.Date:MMM d, yyyy}";
+
+    private static string ClimbOutcomeLabel(ClimbOutcome outcome) => outcome switch
+    {
+        ClimbOutcome.Flash => "Flash",
+        ClimbOutcome.Send => "Send",
+        _ => "Project"
+    };
+
+    private static string ClimbingRecordDiscipline(ClimbingDiscipline discipline) => discipline switch
+    {
+        ClimbingDiscipline.Lead => "Lead",
+        ClimbingDiscipline.TopRope => "Top rope",
+        _ => "Bouldering"
+    };
+
+    private bool IsInRange(TrainingEntry entry) => RangeDays == 0 || entry.Date.Date >= DateTime.Today.AddDays(-RangeDays + 1);
+
+    private bool IsSelectedActivity(TrainingEntry entry) => ActivityFilter switch
+    {
+        "Bouldering" => entry.Kind == TrainingKind.Climbing && entry.Discipline == ClimbingDiscipline.Bouldering,
+        "Rope" => entry.Kind == TrainingKind.Climbing && entry.Discipline != ClimbingDiscipline.Bouldering,
+        "Workout" => entry.Kind == TrainingKind.Workout,
+        _ => true
+    };
+
+    private static string EntryTitle(TrainingEntry entry) => entry.Kind == TrainingKind.Workout
+        ? entry.WorkoutName
+        : entry.Discipline switch
+        {
+            ClimbingDiscipline.Bouldering => "Bouldering",
+            ClimbingDiscipline.Lead => "Lead climbing",
+            _ => "Top rope"
+        };
+
+    private static string EntryDetails(TrainingEntry entry) => entry.Kind == TrainingKind.Workout
+        ? $"{entry.ExerciseCount} exercises · {entry.Sets} sets · {entry.Repetitions} reps · RPE {entry.Rpe}"
+        : $"{entry.Sends} sends · {entry.Attempts} attempts · {entry.DurationMinutes} min · RPE {entry.Rpe}";
+
+    private sealed record MetricOption(string Value, string Label);
+    private sealed record ChartPoint(double X, double Y, string Description);
+    private sealed record GradeChartPoint(double X, double Y, DateTime Date, string Description);
+}

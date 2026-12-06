@@ -1,0 +1,151 @@
+@page "/coach"
+@inject TrainingDataStore Store
+
+<PageTitle>Coach | RepForge</PageTitle>
+
+<section class="feature-page coach-page">
+    <header class="page-heading">
+        <div><p class="eyebrow">LOCAL, RULE-BASED GUIDANCE</p><h1>Your training coach<span class="accent">.</span></h1><p class="muted">Recommendations use only your schedule and training log on this device.</p></div>
+    </header>
+
+    @if (IsLoading)
+    {
+        <p class="muted">Reviewing your training log…</p>
+    }
+    else if (!string.IsNullOrEmpty(ErrorMessage))
+    {
+        <p class="feedback feedback-error" role="alert">@ErrorMessage</p>
+    }
+    else if (Data is not null)
+    {
+        <section class="panel coach-summary-panel">
+            <span class="coach-spark" aria-hidden="true">✳</span>
+            <p class="eyebrow">CURRENT READ</p>
+            <h2>@SummaryTitle</h2>
+            <p class="coach-message">@SummaryMessage</p>
+        </section>
+
+        <div class="coach-recommendations">
+            @foreach (var recommendation in Recommendations)
+            {
+                <article class="panel recommendation-card">
+                    <span class="recommendation-icon">@recommendation.Icon</span>
+                    <div>
+                        <p class="eyebrow">@recommendation.Category</p>
+                        <h2>@recommendation.Title</h2>
+                        <p class="muted">@recommendation.Reason</p>
+                        @if (!string.IsNullOrWhiteSpace(recommendation.Evidence))
+                        {
+                            <p class="coach-evidence"><strong>From your log:</strong> @recommendation.Evidence</p>
+                        }
+                    </div>
+                </article>
+            }
+        </div>
+        <p class="panel-caption coach-disclaimer">These are general training prompts based on your saved entries, not medical advice or a diagnosis.</p>
+    }
+</section>
+
+@code {
+    private TrainingData? Data { get; set; }
+    private bool IsLoading { get; set; } = true;
+    private string? ErrorMessage { get; set; }
+
+    private DateTime WeekStart
+    {
+        get
+        {
+            var today = DateTime.Today;
+            return today.AddDays(-(((int)today.DayOfWeek + 6) % 7));
+        }
+    }
+
+    private List<TrainingEntry> ThisWeek => Data?.Entries
+        .Where(entry => entry.Date.Date >= WeekStart && entry.Date.Date < WeekStart.AddDays(7)).ToList() ?? [];
+
+    private string SummaryTitle => ThisWeek.Count == 0 ? "Start with one session" : $"{ThisWeek.Count} session(s) logged this week";
+
+    private string SummaryMessage => ThisWeek.Count == 0
+        ? "There isn't enough recent training data to personalize suggestions yet. Log your next climbing session or workout and check back."
+        : "This overview reflects the sessions you recorded this week. Keep notes and effort ratings consistent to make future recommendations more useful.";
+
+    private List<Recommendation> Recommendations
+    {
+        get
+        {
+            var entries = Data?.Entries ?? [];
+            var climbingThisWeek = ThisWeek.Count(entry => entry.Kind == TrainingKind.Climbing);
+            var workoutThisWeek = ThisWeek.Count(entry => entry.Kind == TrainingKind.Workout);
+            var recommendations = new List<Recommendation>();
+
+            var recoveryInsight = TrainingCoachAnalyzer.GetRecoveryInsight(entries, DateTime.Today);
+            if (recoveryInsight is not null)
+            {
+                recommendations.Add(new(
+                    recoveryInsight.Category,
+                    recoveryInsight.Title,
+                    recoveryInsight.Reason,
+                    recoveryInsight.Icon,
+                    recoveryInsight.Evidence));
+            }
+            else
+            {
+                recommendations.Add(new("ROUTINE", "Build a steady rhythm", $"You logged {climbingThisWeek} climbing session(s) this week. Compare this with your weekly schedule and add sessions gradually.", "↗",
+                    $"{climbingThisWeek} climbing session entries between {WeekStart:MMM d} and {WeekStart.AddDays(6):MMM d}."));
+            }
+
+            var balanceInsight = TrainingCoachAnalyzer.GetActivityBalanceInsight(entries, DateTime.Today);
+            if (balanceInsight is not null)
+            {
+                recommendations.Add(new(balanceInsight.Category, balanceInsight.Title, balanceInsight.Reason, balanceInsight.Icon, balanceInsight.Evidence));
+            }
+            else if (workoutThisWeek == 0 && entries.Any(entry => entry.Kind == TrainingKind.Workout))
+            {
+                var previousWorkoutCount = entries.Count(entry => entry.Kind == TrainingKind.Workout);
+                recommendations.Add(new("STRENGTH", "Keep strength in the mix", "You have strength sessions in your history but none logged this week. If it fits your plan, schedule your next workout.", "⌁",
+                    $"{previousWorkoutCount} workout(s) in your saved history; none recorded this week."));
+            }
+            else if (workoutThisWeek > 0)
+            {
+                recommendations.Add(new("BALANCE", "Keep tracking both activities", $"You logged {workoutThisWeek} workout(s) and {climbingThisWeek} climbing session(s) this week. Keep recording both to see how your routine balances over time.", "⚖",
+                    $"{workoutThisWeek} workout(s) and {climbingThisWeek} climbing session(s) between {WeekStart:MMM d} and {WeekStart.AddDays(6):MMM d}."));
+            }
+            else
+            {
+                recommendations.Add(new("GET STARTED", "Add your first workout", "Record a workout when you complete one; the coach can then reflect your actual climbing and strength mix.", "＋",
+                    "No workout sessions are present in your saved history."));
+            }
+
+            if (ExerciseProgressAnalyzer.GetCoachInsight(entries, DateTime.Today) is { } exerciseInsight)
+            {
+                recommendations.Add(new(
+                    exerciseInsight.Category,
+                    exerciseInsight.Title,
+                    exerciseInsight.Reason,
+                    exerciseInsight.Icon,
+                    exerciseInsight.Evidence));
+            }
+
+            foreach (var climbingInsight in TrainingCoachAnalyzer.GetClimbingInsights(entries, DateTime.Today))
+            {
+                recommendations.Add(new(
+                    climbingInsight.Category,
+                    climbingInsight.Title,
+                    climbingInsight.Reason,
+                    climbingInsight.Icon,
+                    climbingInsight.Evidence));
+            }
+
+            return recommendations;
+        }
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        try { Data = await Store.LoadAsync(); }
+        catch (JSException exception) { ErrorMessage = $"Could not load local data: {exception.Message}"; }
+        finally { IsLoading = false; }
+    }
+
+    private sealed record Recommendation(string Category, string Title, string Reason, string Icon, string Evidence = "");
+}

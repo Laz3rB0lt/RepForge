@@ -1,0 +1,578 @@
+@page "/climbing"
+@inject TrainingDataStore Store
+
+<PageTitle>Climbing | RepForge</PageTitle>
+
+<section class="feature-page">
+    <header class="page-heading">
+        <div><p class="eyebrow">CLIMBING LOG</p><h1>Every session counts<span class="accent">.</span></h1><p class="muted">Log a quick session or record every climb. Your history stays on this device.</p></div>
+    </header>
+
+    @if (!string.IsNullOrEmpty(ErrorMessage))
+    {
+        <p class="feedback feedback-error" role="alert">@ErrorMessage</p>
+    }
+    @if (!string.IsNullOrEmpty(SuccessMessage))
+    {
+        <p class="feedback feedback-success" role="status">@SuccessMessage</p>
+    }
+
+    @if (IsLoading)
+    {
+        <p class="muted">Loading your climbing log…</p>
+    }
+    else if (Data is not null)
+    {
+        <section class="panel form-panel" aria-labelledby="climb-form-title">
+            <div class="section-heading">
+                <div><p class="eyebrow">@(EditingId.HasValue ? "EDIT ENTRY" : "NEW ENTRY")</p><h2 id="climb-form-title">@(EditingId.HasValue ? "Edit climbing session" : "Log a climbing session")</h2></div>
+            </div>
+            <EditForm Model="Form" OnValidSubmit="SaveClimbingSessionAsync">
+                <DataAnnotationsValidator />
+                <ValidationSummary />
+                <div class="form-grid">
+                    <label class="form-field">
+                        <span>Session date</span>
+                        <InputDate class="form-control" @bind-Value="Form.Date" />
+                    </label>
+                    <label class="form-field">
+                        <span>Discipline</span>
+                        <InputSelect class="form-control" disabled="@HasDetailedClimbs" @bind-Value="Form.Discipline">
+                            <option value="@ClimbingDiscipline.Bouldering">Bouldering</option>
+                            <option value="@ClimbingDiscipline.Lead">Lead climbing</option>
+                            <option value="@ClimbingDiscipline.TopRope">Top rope</option>
+                        </InputSelect>
+                    </label>
+                    <label class="form-field">
+                        <span>Hardest grade completed @(HasDetailedClimbs ? "(derived when recognized)" : "(required)")</span>
+                        <InputText class="form-control" @bind-Value="Form.Grade" placeholder="@GradePlaceholder" />
+                    </label>
+                    <label class="form-field">
+                        <span>Duration (minutes)</span>
+                        <InputNumber class="form-control" @bind-Value="Form.DurationMinutes" />
+                    </label>
+                    <label class="form-field">
+                        <span>Total attempts @(HasDetailedClimbs ? "(from climb records)" : string.Empty)</span>
+                        <InputNumber class="form-control" disabled="@HasDetailedClimbs" @bind-Value="Form.Attempts" />
+                    </label>
+                    <label class="form-field">
+                        <span>Sends / completed climbs @(HasDetailedClimbs ? "(from climb records)" : string.Empty)</span>
+                        <InputNumber class="form-control" disabled="@HasDetailedClimbs" @bind-Value="Form.Sends" />
+                    </label>
+                    <label class="form-field">
+                        <span>Session effort (RPE 1–10)</span>
+                        <InputNumber class="form-control" @bind-Value="Form.Rpe" />
+                    </label>
+                    <label class="form-field form-field-wide">
+                        <span>Session notes (optional)</span>
+                        <InputTextArea class="form-control" @bind-Value="Form.Notes" placeholder="Conditions, technique, or anything to remember…" />
+                    </label>
+                </div>
+
+                <section class="climb-detail-workspace" aria-labelledby="climb-details-title">
+                    <div class="section-heading">
+                        <div><p class="eyebrow">OPTIONAL DETAIL</p><h3 id="climb-details-title">Individual climbs</h3></div>
+                        @if (HasDetailedClimbs)
+                        {
+                            <span class="week-total">@ClimbDrafts.Count climb(s)</span>
+                        }
+                    </div>
+                    <p class="muted climb-detail-hint">@DisciplineHelpText</p>
+
+                    @if (HasDetailedClimbs)
+                    {
+                        <div class="climb-record-list">
+                            @foreach (var climb in ClimbDrafts)
+                            {
+                                <article class="climb-record-card" @key="climb.Id">
+                                    <div class="climb-record-heading">
+                                        <strong>@climb.Grade</strong>
+                                        <button class="icon-button" type="button" aria-label="@($"Remove climb {climb.Grade}")" @onclick="() => RemoveClimb(climb)">×</button>
+                                    </div>
+                                    <div class="form-grid climb-record-fields">
+                                        <label class="form-field">
+                                            <span>Grade</span>
+                                            <InputText class="form-control" maxlength="20" @bind-Value="climb.Grade" />
+                                        </label>
+                                        <label class="form-field">
+                                            <span>Attempts</span>
+                                            <InputNumber class="form-control" min="1" max="1000" @bind-Value="climb.Attempts" @bind-Value:after="UpdateSessionTotals" />
+                                        </label>
+                                        @if (Form.Discipline == ClimbingDiscipline.Bouldering)
+                                        {
+                                            <label class="form-field">
+                                                <span>Result</span>
+                                                <InputSelect class="form-control" @bind-Value="climb.Outcome" @bind-Value:after="UpdateSessionTotals">
+                                                    <option value="@ClimbOutcome.Project">Project</option>
+                                                    <option value="@ClimbOutcome.Send">Send</option>
+                                                    <option value="@ClimbOutcome.Flash">Flash</option>
+                                                </InputSelect>
+                                            </label>
+                                        }
+                                        else
+                                        {
+                                            <label class="form-field">
+                                                <span>Falls</span>
+                                                <InputNumber class="form-control" min="0" max="1000" @bind-Value="climb.Falls" />
+                                            </label>
+                                            <label class="set-complete climb-completion-option">
+                                                <InputCheckbox @bind-Value="climb.Completed" @bind-Value:after="UpdateSessionTotals" />
+                                                <span>Route completed</span>
+                                            </label>
+                                        }
+                                        <label class="form-field form-field-wide">
+                                            <span>Climb notes (optional)</span>
+                                            <InputText class="form-control" maxlength="500" @bind-Value="climb.Notes" placeholder="What worked? What would you try next time?" />
+                                        </label>
+                                    </div>
+                                    @if (Form.Discipline == ClimbingDiscipline.Bouldering)
+                                    {
+                                        <div class="technique-tags" aria-label="Technique tags">
+                                            @foreach (var tag in TechniqueOptions)
+                                            {
+                                                <label class="technique-tag-option">
+                                                    <input type="checkbox" checked="@climb.TechniqueTags.Contains(tag)" @onchange="args => ToggleTechniqueTag(climb, tag, args)" />
+                                                    <span>@tag</span>
+                                                </label>
+                                            }
+                                        </div>
+                                    }
+                                </article>
+                            }
+                        </div>
+                    }
+
+                    <details class="climb-builder">
+                        <summary>Add an individual climb</summary>
+                        <div class="form-grid climb-builder-grid">
+                            <label class="form-field">
+                                <span>Grade</span>
+                                <InputText class="form-control" maxlength="20" @bind-Value="NewClimbGrade" placeholder="@GradePlaceholder" />
+                            </label>
+                            <label class="form-field">
+                                <span>Attempts</span>
+                                <InputNumber class="form-control" min="1" max="1000" @bind-Value="NewClimbAttempts" />
+                            </label>
+                            @if (Form.Discipline == ClimbingDiscipline.Bouldering)
+                            {
+                                <label class="form-field">
+                                    <span>Result</span>
+                                    <InputSelect class="form-control" @bind-Value="NewClimbOutcome">
+                                        <option value="@ClimbOutcome.Project">Project</option>
+                                        <option value="@ClimbOutcome.Send">Send</option>
+                                        <option value="@ClimbOutcome.Flash">Flash</option>
+                                    </InputSelect>
+                                </label>
+                            }
+                            else
+                            {
+                                <label class="form-field">
+                                    <span>Falls</span>
+                                    <InputNumber class="form-control" min="0" max="1000" @bind-Value="NewClimbFalls" />
+                                </label>
+                                <label class="set-complete climb-completion-option">
+                                    <InputCheckbox @bind-Value="NewClimbCompleted" />
+                                    <span>Route completed</span>
+                                </label>
+                            }
+                            <label class="form-field form-field-wide">
+                                <span>Climb notes (optional)</span>
+                                <InputText class="form-control" maxlength="500" @bind-Value="NewClimbNotes" placeholder="Movement, conditions, or a cue for next time" />
+                            </label>
+                        </div>
+                        @if (Form.Discipline == ClimbingDiscipline.Bouldering)
+                        {
+                            <div class="technique-tags" aria-label="Technique tags">
+                                @foreach (var tag in TechniqueOptions)
+                                {
+                                    <label class="technique-tag-option">
+                                        <input type="checkbox" checked="@NewClimbTechniqueTags.Contains(tag)" @onchange="args => ToggleNewTechniqueTag(tag, args)" />
+                                        <span>@tag</span>
+                                    </label>
+                                }
+                            </div>
+                        }
+                        <button class="button button-secondary" type="button" @onclick="AddClimb">Add climb</button>
+                    </details>
+                </section>
+
+                <div class="form-actions">
+                    @if (EditingId.HasValue)
+                    {
+                        <button class="button button-secondary" type="button" @onclick="CancelEdit">Cancel</button>
+                    }
+                    <button class="button button-primary" type="submit">@(EditingId.HasValue ? "Save changes" : "Save session")</button>
+                </div>
+            </EditForm>
+        </section>
+
+        <section class="recent-section" aria-labelledby="climb-history-title">
+            <div class="section-heading"><div><p class="eyebrow">ON THIS DEVICE</p><h2 id="climb-history-title">Climbing history</h2></div><span class="week-total">@ClimbingEntries.Count session(s)</span></div>
+            @if (ClimbingEntries.Count == 0)
+            {
+                <div class="empty-state"><p>No climbing sessions yet. Your first saved entry will appear here.</p></div>
+            }
+            else
+            {
+                <div class="history-list">
+                    @foreach (var entry in ClimbingEntries)
+                    {
+                        <article class="history-row" @key="entry.Id">
+                            <div class="recent-icon climb-icon" aria-hidden="true">↗</div>
+                            <div class="recent-details">
+                                <div class="recent-title-row"><h3>@DisciplineName(entry.Discipline)</h3><span class="grade-pill">@(!string.IsNullOrWhiteSpace(entry.Grade) ? entry.Grade : "No sends")</span></div>
+                                <p>@entry.Date.ToString("MMM d, yyyy") · @entry.DurationMinutes min · @entry.Sends sends / @entry.Attempts attempts · RPE @entry.Rpe</p>
+                                @if (entry.Climbs.Count > 0)
+                                {
+                                    <ul class="session-climb-list">
+                                        @foreach (var climb in entry.Climbs)
+                                        {
+                                            <li>
+                                                <div><strong>@climb.Grade · @OutcomeLabel(entry.Discipline, climb.Outcome)</strong><span>@climb.Attempts attempt(s)@(entry.Discipline != ClimbingDiscipline.Bouldering ? $" · {climb.Falls} fall(s)" : string.Empty)</span></div>
+                                                @if (climb.TechniqueTags.Count > 0)
+                                                {
+                                                    <span class="session-climb-tags">@string.Join(" · ", climb.TechniqueTags)</span>
+                                                }
+                                                @if (!string.IsNullOrWhiteSpace(climb.Notes))
+                                                {
+                                                    <span class="session-climb-note">@climb.Notes</span>
+                                                }
+                                            </li>
+                                        }
+                                    </ul>
+                                }
+                                @if (!string.IsNullOrWhiteSpace(entry.Notes))
+                                {
+                                    <p class="history-note">@entry.Notes</p>
+                                }
+                            </div>
+                            <div class="history-actions">
+                                <button class="text-button" type="button" @onclick="() => Edit(entry)">Edit</button>
+                                <button class="icon-button" type="button" aria-label="Delete session" @onclick="() => DeleteAsync(entry)">×</button>
+                            </div>
+                        </article>
+                    }
+                </div>
+            }
+        </section>
+    }
+</section>
+
+@code {
+    private static readonly string[] TechniqueOptions =
+    [
+        "Footwork", "Balance", "Crimps", "Pinches", "Slopers", "Overhang",
+        "Slab", "Dynamic", "Heel hook", "Toe hook", "Mantle", "Route reading"
+    ];
+
+    private TrainingData? Data { get; set; }
+    private ClimbingForm Form { get; set; } = new();
+    private List<ClimbDraft> ClimbDrafts { get; set; } = [];
+    private bool IsLoading { get; set; } = true;
+    private Guid? EditingId { get; set; }
+    private string? ErrorMessage { get; set; }
+    private string? SuccessMessage { get; set; }
+    private string NewClimbGrade { get; set; } = string.Empty;
+    private int NewClimbAttempts { get; set; } = 1;
+    private int NewClimbFalls { get; set; }
+    private ClimbOutcome NewClimbOutcome { get; set; }
+    private bool NewClimbCompleted { get; set; }
+    private string NewClimbNotes { get; set; } = string.Empty;
+    private HashSet<string> NewClimbTechniqueTags { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    private bool HasDetailedClimbs => ClimbDrafts.Count > 0;
+    private string GradePlaceholder => Form.Discipline == ClimbingDiscipline.Bouldering ? "Fontainebleau, e.g. 6B+" : "French sport, e.g. 7a";
+    private string DisciplineHelpText => Form.Discipline == ClimbingDiscipline.Bouldering
+        ? "Use Fontainebleau grades. Record each problem as a flash, send, or project, with optional technique tags."
+        : "Use French sport grades. Record attempts, falls, and whether each lead or top-rope route was completed.";
+
+    private List<TrainingEntry> ClimbingEntries => Data?.Entries
+        .Where(entry => entry.Kind == TrainingKind.Climbing)
+        .OrderByDescending(entry => entry.Date)
+        .ToList() ?? [];
+
+    protected override async Task OnInitializedAsync()
+    {
+        try { Data = await Store.LoadAsync(); }
+        catch (JSException exception) { ErrorMessage = $"Could not load local data: {exception.Message}"; }
+        finally { IsLoading = false; }
+    }
+
+    private void AddClimb()
+    {
+        var grade = NewClimbGrade.Trim();
+        if (string.IsNullOrWhiteSpace(grade) || grade.Length > 20)
+        {
+            ErrorMessage = "Enter a climb grade of 1–20 characters.";
+            return;
+        }
+        if (ClimbDrafts.Count >= 100)
+        {
+            ErrorMessage = "A session can contain up to 100 individual climbs.";
+            return;
+        }
+        if (Form.Discipline == ClimbingDiscipline.Bouldering
+            && NewClimbOutcome == ClimbOutcome.Flash
+            && NewClimbAttempts != 1)
+        {
+            ErrorMessage = "A flash is completed on the first attempt. Set attempts to 1 or choose Send.";
+            return;
+        }
+        if (NewClimbAttempts is < 1 or > 1000
+            || NewClimbFalls is < 0 or > 1000
+            || NewClimbFalls > NewClimbAttempts
+            || NewClimbNotes.Length > 500)
+        {
+            ErrorMessage = "Check attempts, falls, and notes for this climb.";
+            return;
+        }
+
+        ClimbDrafts.Add(new ClimbDraft
+        {
+            Grade = grade,
+            Attempts = NewClimbAttempts,
+            Falls = Form.Discipline == ClimbingDiscipline.Bouldering ? 0 : NewClimbFalls,
+            Outcome = Form.Discipline == ClimbingDiscipline.Bouldering
+                ? NewClimbOutcome
+                : NewClimbCompleted ? ClimbOutcome.Send : ClimbOutcome.Project,
+            Completed = NewClimbCompleted,
+            Notes = NewClimbNotes.Trim(),
+            TechniqueTags = Form.Discipline == ClimbingDiscipline.Bouldering
+                ? [.. NewClimbTechniqueTags]
+                : []
+        });
+        UpdateSessionTotals();
+        NewClimbGrade = string.Empty;
+        NewClimbAttempts = 1;
+        NewClimbFalls = 0;
+        NewClimbOutcome = ClimbOutcome.Project;
+        NewClimbCompleted = false;
+        NewClimbNotes = string.Empty;
+        NewClimbTechniqueTags.Clear();
+        ErrorMessage = null;
+    }
+
+    private void RemoveClimb(ClimbDraft climb)
+    {
+        ClimbDrafts.Remove(climb);
+        UpdateSessionTotals();
+    }
+
+    private void UpdateSessionTotals()
+    {
+        Form.Attempts = ClimbDrafts.Sum(climb => climb.Attempts);
+        Form.Sends = ClimbDrafts.Count(climb => OutcomeFor(Form.Discipline, climb) != ClimbOutcome.Project);
+    }
+
+    private async Task SaveClimbingSessionAsync()
+    {
+        if (Data is null) return;
+        if (HasDetailedClimbs)
+        {
+            if (ClimbDrafts.Any(climb => string.IsNullOrWhiteSpace(climb.Grade)
+                    || climb.Grade.Length > 20
+                    || climb.Attempts is < 1 or > 1000
+                    || climb.Falls is < 0 or > 1000
+                    || climb.Falls > climb.Attempts
+                    || climb.Notes.Length > 500
+                    || (Form.Discipline == ClimbingDiscipline.Bouldering && climb.Outcome == ClimbOutcome.Flash && climb.Attempts != 1)
+                    || climb.TechniqueTags.Count > 12
+                    || climb.TechniqueTags.Any(tag => tag.Length is 0 or > 40)))
+            {
+                ErrorMessage = "Check each climb: grade, attempts, falls, notes, or technique tags are outside the allowed range.";
+                return;
+            }
+            if (ClimbDrafts.Sum(climb => climb.Attempts) > 1000)
+            {
+                ErrorMessage = "Total session attempts cannot exceed 1000.";
+                return;
+            }
+        }
+        else
+        {
+            if (string.IsNullOrWhiteSpace(Form.Grade))
+            {
+                ErrorMessage = "Enter the hardest completed grade, or add individual climbs.";
+                return;
+            }
+            if (Form.Sends > Form.Attempts)
+            {
+                ErrorMessage = "Completed climbs cannot exceed total attempts.";
+                return;
+            }
+        }
+
+        var climbs = ClimbDrafts.Select(climb => new ClimbRecord
+        {
+            Id = climb.Id,
+            Grade = climb.Grade.Trim(),
+            Attempts = climb.Attempts,
+            Falls = Form.Discipline == ClimbingDiscipline.Bouldering ? 0 : climb.Falls,
+            Outcome = OutcomeFor(Form.Discipline, climb),
+            Notes = climb.Notes.Trim(),
+            TechniqueTags = Form.Discipline == ClimbingDiscipline.Bouldering ? [.. climb.TechniqueTags] : []
+        }).ToList();
+        var hardestGrade = Form.Grade.Trim();
+        if (climbs.Count > 0)
+        {
+            var derivedGrade = ClimbingProgressAnalyzer.HardestCompletedGrade(Form.Discipline, climbs);
+            var hasCompletedClimbs = climbs.Any(climb => climb.Outcome != ClimbOutcome.Project);
+            hardestGrade = hasCompletedClimbs
+                ? (string.IsNullOrWhiteSpace(derivedGrade) ? Form.Grade.Trim() : derivedGrade)
+                : string.Empty;
+        }
+
+        var entry = new TrainingEntry
+        {
+            Id = EditingId ?? Guid.NewGuid(),
+            Kind = TrainingKind.Climbing,
+            Date = Form.Date.Date,
+            DurationMinutes = Form.DurationMinutes,
+            Rpe = Form.Rpe,
+            Notes = Form.Notes.Trim(),
+            Discipline = Form.Discipline,
+            Grade = hardestGrade,
+            Attempts = HasDetailedClimbs ? climbs.Sum(climb => climb.Attempts) : Form.Attempts,
+            Sends = HasDetailedClimbs ? climbs.Count(climb => climb.Outcome != ClimbOutcome.Project) : Form.Sends,
+            Climbs = climbs
+        };
+        var previousIndex = Data.Entries.FindIndex(item => item.Id == entry.Id);
+        var previous = previousIndex >= 0 ? Data.Entries[previousIndex] : null;
+        if (previousIndex >= 0) Data.Entries[previousIndex] = entry;
+        else Data.Entries.Add(entry);
+
+        try
+        {
+            await Store.SaveAsync(Data);
+            Form = new ClimbingForm();
+            ClimbDrafts = [];
+            EditingId = null;
+            ErrorMessage = null;
+            SuccessMessage = previous is null ? "Climbing session saved on this device." : "Climbing session updated.";
+        }
+        catch (Exception exception) when (exception is JSException or InvalidDataException)
+        {
+            if (previousIndex >= 0 && previous is not null) Data.Entries[previousIndex] = previous;
+            else Data.Entries.Remove(entry);
+            ErrorMessage = $"Could not save your session: {exception.Message}";
+            SuccessMessage = null;
+        }
+    }
+
+    private void Edit(TrainingEntry entry)
+    {
+        EditingId = entry.Id;
+        Form = new ClimbingForm
+        {
+            Date = entry.Date,
+            Discipline = entry.Discipline,
+            Grade = entry.Grade,
+            DurationMinutes = entry.DurationMinutes,
+            Attempts = entry.Attempts,
+            Sends = entry.Sends,
+            Rpe = entry.Rpe,
+            Notes = entry.Notes
+        };
+        ClimbDrafts = entry.Climbs.Select(climb => new ClimbDraft
+        {
+            Id = climb.Id,
+            Grade = climb.Grade,
+            Attempts = climb.Attempts,
+            Falls = climb.Falls,
+            Outcome = climb.Outcome,
+            Completed = climb.Outcome != ClimbOutcome.Project,
+            Notes = climb.Notes,
+            TechniqueTags = [.. climb.TechniqueTags]
+        }).ToList();
+        if (HasDetailedClimbs) UpdateSessionTotals();
+        ErrorMessage = null;
+        SuccessMessage = null;
+    }
+
+    private void CancelEdit()
+    {
+        EditingId = null;
+        Form = new ClimbingForm();
+        ClimbDrafts = [];
+        ErrorMessage = null;
+    }
+
+    private async Task DeleteAsync(TrainingEntry entry)
+    {
+        if (Data is null) return;
+        var index = Data.Entries.IndexOf(entry);
+        Data.Entries.Remove(entry);
+        try
+        {
+            await Store.SaveAsync(Data);
+            ErrorMessage = null;
+            SuccessMessage = "Session deleted.";
+        }
+        catch (Exception exception) when (exception is JSException or InvalidDataException)
+        {
+            Data.Entries.Insert(index, entry);
+            ErrorMessage = $"Could not delete the session: {exception.Message}";
+            SuccessMessage = null;
+        }
+        if (EditingId == entry.Id) CancelEdit();
+    }
+
+    private void ToggleNewTechniqueTag(string tag, ChangeEventArgs args)
+    {
+        if (args.Value is true) NewClimbTechniqueTags.Add(tag);
+        else NewClimbTechniqueTags.Remove(tag);
+    }
+
+    private static void ToggleTechniqueTag(ClimbDraft climb, string tag, ChangeEventArgs args)
+    {
+        if (args.Value is true) climb.TechniqueTags.Add(tag);
+        else climb.TechniqueTags.Remove(tag);
+    }
+
+    private static ClimbOutcome OutcomeFor(ClimbingDiscipline discipline, ClimbDraft climb) =>
+        discipline == ClimbingDiscipline.Bouldering
+            ? climb.Outcome
+            : climb.Completed ? ClimbOutcome.Send : ClimbOutcome.Project;
+
+    private static string OutcomeLabel(ClimbingDiscipline discipline, ClimbOutcome outcome) =>
+        discipline == ClimbingDiscipline.Bouldering
+            ? outcome.ToString()
+            : outcome == ClimbOutcome.Send ? "Completed" : "Not completed";
+
+    private static string DisciplineName(ClimbingDiscipline discipline) => discipline switch
+    {
+        ClimbingDiscipline.Bouldering => "Bouldering",
+        ClimbingDiscipline.Lead => "Lead climbing",
+        _ => "Top rope"
+    };
+
+    private sealed class ClimbDraft
+    {
+        public Guid Id { get; set; } = Guid.NewGuid();
+        public string Grade { get; set; } = string.Empty;
+        public int Attempts { get; set; } = 1;
+        public int Falls { get; set; }
+        public ClimbOutcome Outcome { get; set; }
+        public bool Completed { get; set; }
+        public string Notes { get; set; } = string.Empty;
+        public List<string> TechniqueTags { get; set; } = [];
+    }
+
+    private sealed class ClimbingForm
+    {
+        [Required(ErrorMessage = "Choose a session date.")]
+        public DateTime Date { get; set; } = DateTime.Today;
+        public ClimbingDiscipline Discipline { get; set; }
+        [StringLength(20)]
+        public string Grade { get; set; } = string.Empty;
+        [Range(1, 1440, ErrorMessage = "Duration must be between 1 and 1440 minutes.")]
+        public int DurationMinutes { get; set; } = 90;
+        [Range(1, 1000, ErrorMessage = "Attempts must be between 1 and 1000.")]
+        public int Attempts { get; set; } = 1;
+        [Range(0, 1000, ErrorMessage = "Completed climbs must be between 0 and 1000.")]
+        public int Sends { get; set; }
+        [Range(1, 10, ErrorMessage = "Effort must be between 1 and 10.")]
+        public int Rpe { get; set; } = 5;
+        [StringLength(1000)]
+        public string Notes { get; set; } = string.Empty;
+    }
+}

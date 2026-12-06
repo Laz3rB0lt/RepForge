@@ -1,0 +1,809 @@
+@page "/workouts"
+@implements IDisposable
+@inject TrainingDataStore Store
+@inject IJSRuntime JS
+
+<PageTitle>Workouts | RepForge</PageTitle>
+
+<section class="feature-page">
+    <header class="page-heading">
+        <div>
+            <p class="eyebrow">CALISTHENICS LOG</p>
+            <h1>Build strength, <span class="accent">one rep at a time.</span></h1>
+            <p class="muted">Choose a suggested routine or log a workout your way. Your training stays on this device.</p>
+        </div>
+    </header>
+
+    @if (!string.IsNullOrEmpty(ErrorMessage))
+    {
+        <p class="feedback feedback-error" role="alert">@ErrorMessage</p>
+    }
+    @if (!string.IsNullOrEmpty(SuccessMessage))
+    {
+        <p class="feedback feedback-success" role="status">@SuccessMessage</p>
+    }
+
+    @if (IsLoading)
+    {
+        <p class="muted">Loading your workout log…</p>
+    }
+    else if (Data is not null)
+    {
+        <section class="recommendations-section" aria-labelledby="recommendations-title">
+            <div class="section-heading">
+                <div>
+                    <p class="eyebrow">PICK UP AND TRAIN</p>
+                    <h2 id="recommendations-title">Recommended workouts</h2>
+                </div>
+            </div>
+            <p class="muted recommendation-hint">Suggestions use the equipment saved in your profile. Select one to load its exercises and set targets into the workout log.</p>
+            <div class="recommendation-grid">
+                @foreach (var recommendation in Recommendations)
+                {
+                    <article class="panel workout-recommendation" @key="recommendation.Name">
+                        <div class="recommendation-heading">
+                            <div><p class="eyebrow">@recommendation.Focus</p><h3>@recommendation.Name</h3></div>
+                            <span class="recommendation-icon" aria-hidden="true">↗</span>
+                        </div>
+                        <p class="recommendation-reason">@recommendation.Reason</p>
+                        <div class="recommendation-overview" aria-label="Workout overview">
+                            <span>~@recommendation.DurationMinutes min</span>
+                            <span>@recommendation.Effort</span>
+                            <span>@recommendation.Exercises.Count movements</span>
+                        </div>
+                        @if (recommendation.Equipment.Count > 0)
+                        {
+                            <div class="equipment-tags">
+                                @foreach (var item in recommendation.Equipment)
+                                {
+                                    <span class="equipment-tag">@item</span>
+                                }
+                            </div>
+                        }
+                        <details class="recommendation-details">
+                            <summary>Plan, form cues & alternatives</summary>
+                            <div class="recommendation-detail-body">
+                                <div class="recommendation-guide">
+                                    <p><strong>Warm-up</strong> @recommendation.WarmUp</p>
+                                    <p><strong>Cool-down</strong> @recommendation.CoolDown</p>
+                                    <p><strong>Progression</strong> @recommendation.Progression</p>
+                                </div>
+                                <ul class="exercise-prescriptions">
+                                    @foreach (var exercise in recommendation.Exercises)
+                                    {
+                                        <li>
+                                            <div class="prescription-heading"><span>@exercise.Name@(exercise.PerSide ? " · per side" : string.Empty)</span><strong>@PrescriptionText(exercise)</strong></div>
+                                            @if (!string.IsNullOrWhiteSpace(exercise.TechniqueCue))
+                                            {
+                                                <p class="exercise-cue">@exercise.TechniqueCue</p>
+                                            }
+                                            @if (!string.IsNullOrWhiteSpace(exercise.EasierAlternative) || !string.IsNullOrWhiteSpace(exercise.HarderAlternative))
+                                            {
+                                                <p class="exercise-alternatives">
+                                                    @if (!string.IsNullOrWhiteSpace(exercise.EasierAlternative))
+                                                    {
+                                                        <span>Easier: @exercise.EasierAlternative</span>
+                                                    }
+                                                    @if (!string.IsNullOrWhiteSpace(exercise.HarderAlternative))
+                                                    {
+                                                        <span>Progress to: @exercise.HarderAlternative</span>
+                                                    }
+                                                </p>
+                                            }
+                                            @if (!string.IsNullOrWhiteSpace(exercise.ProgressionEvidence))
+                                            {
+                                                <p class="exercise-progression">@exercise.ProgressionEvidence</p>
+                                            }
+                                        </li>
+                                    }
+                                </ul>
+                            </div>
+                        </details>
+                        <button class="button button-secondary recommendation-action" type="button" @onclick="() => SelectRecommendation(recommendation)">Use this workout</button>
+                    </article>
+                }
+            </div>
+        </section>
+
+        <section class="panel form-panel" id="workout-form-title" aria-labelledby="workout-form-heading">
+            <div class="section-heading">
+                <div>
+                    <p class="eyebrow">@(EditingId.HasValue ? "EDIT ENTRY" : "NEW ENTRY")</p>
+                    <h2 id="workout-form-heading">@(EditingId.HasValue ? "Edit workout" : "Log a workout")</h2>
+                </div>
+            </div>
+            <EditForm Model="Form" OnValidSubmit="SaveWorkoutAsync">
+                <DataAnnotationsValidator />
+                <ValidationSummary />
+                <div class="form-grid">
+                    <label class="form-field">
+                        <span>Workout name</span>
+                        <InputText class="form-control" @bind-Value="Form.WorkoutName" placeholder="e.g. Push & shoulders" />
+                    </label>
+                    <label class="form-field">
+                        <span>Workout date</span>
+                        <InputDate class="form-control" @bind-Value="Form.Date" />
+                    </label>
+                    <label class="form-field">
+                        <span>Duration (minutes)</span>
+                        <InputNumber class="form-control" @bind-Value="Form.DurationMinutes" />
+                    </label>
+                    <label class="form-field">
+                        <span>Session effort (RPE 1–10)</span>
+                        <InputNumber class="form-control" @bind-Value="Form.Rpe" />
+                    </label>
+                    <label class="form-field form-field-wide">
+                        <span>Workout notes (optional)</span>
+                        <InputTextArea class="form-control" @bind-Value="Form.Notes" placeholder="How did the session feel?" />
+                    </label>
+                </div>
+                @if (!string.IsNullOrWhiteSpace(Form.WarmUp)
+                    || !string.IsNullOrWhiteSpace(Form.CoolDown)
+                    || !string.IsNullOrWhiteSpace(Form.Progression))
+                {
+                    <section class="workout-guide-editor" aria-label="Workout guide">
+                        <p class="eyebrow">ROUTINE GUIDE · EDIT AS NEEDED</p>
+                        <label class="form-field"><span>Warm-up</span><InputTextArea class="form-control" @bind-Value="Form.WarmUp" /></label>
+                        <label class="form-field"><span>Cool-down</span><InputTextArea class="form-control" @bind-Value="Form.CoolDown" /></label>
+                        <label class="form-field"><span>Progression</span><InputTextArea class="form-control" @bind-Value="Form.Progression" /></label>
+                    </section>
+                }
+
+                <section class="exercise-workspace" aria-labelledby="exercise-details-title">
+                    <div class="section-heading">
+                        <div><p class="eyebrow">EXERCISE BY EXERCISE</p><h3 id="exercise-details-title">Set details</h3></div>
+                        @if (ExerciseDrafts.Count > 0)
+                        {
+                            <span class="week-total">@CompletedSetCount / @DraftSetCount sets done</span>
+                        }
+                    </div>
+
+                    @if (ExerciseDrafts.Count == 0)
+                    {
+                        <p class="muted exercise-intro">Log a quick summary below, or add exercises to track each set and its result.</p>
+                        <div class="form-grid quick-summary-grid">
+                            <label class="form-field">
+                                <span>Exercises completed</span>
+                                <InputNumber class="form-control" @bind-Value="Form.ExerciseCount" />
+                            </label>
+                            <label class="form-field">
+                                <span>Total sets</span>
+                                <InputNumber class="form-control" @bind-Value="Form.Sets" />
+                            </label>
+                            <label class="form-field">
+                                <span>Total repetitions</span>
+                                <InputNumber class="form-control" @bind-Value="Form.Repetitions" />
+                            </label>
+                        </div>
+                    }
+                    else
+                    {
+                        <div class="exercise-draft-list">
+                            @foreach (var exercise in ExerciseDrafts)
+                            {
+                                <article class="exercise-draft" @key="exercise">
+                                    <div class="exercise-draft-heading">
+                                        <div>
+                                            <h4>@exercise.Name</h4>
+                                            <p class="muted">@TargetText(exercise)@(exercise.PerSide ? " · per side" : string.Empty)@(string.IsNullOrWhiteSpace(exercise.Note) ? string.Empty : $" · {exercise.Note}")</p>
+                                            <p class="exercise-rest-target">Rest target: @exercise.RestSeconds sec</p>
+                                        </div>
+                                        <button class="icon-button" type="button" aria-label="@($"Remove {exercise.Name}")" @onclick="() => RemoveExercise(exercise)">×</button>
+                                    </div>
+                                    <div class="set-list">
+                                        @foreach (var set in exercise.Sets)
+                                        {
+                                            <div class="set-row" @key="set.Number">
+                                                <span class="set-number">Set @set.Number</span>
+                                                @if (exercise.TargetHoldSeconds > 0 && exercise.TargetRepetitions == 0)
+                                                {
+                                                    <label class="set-value-field"><span>Seconds</span><InputNumber class="form-control" min="0" max="3600" @bind-Value="set.HoldSeconds" /></label>
+                                                }
+                                                else
+                                                {
+                                                    <label class="set-value-field"><span>Reps</span><InputNumber class="form-control" min="0" max="1000" @bind-Value="set.Repetitions" /></label>
+                                                }
+                                                <label class="set-complete"><InputCheckbox @bind-Value="set.Completed" /><span>Done</span></label>
+                                            </div>
+                                        }
+                                    </div>
+                                    @if (!string.IsNullOrWhiteSpace(exercise.TechniqueCue))
+                                    {
+                                        <p class="exercise-cue">@exercise.TechniqueCue</p>
+                                    }
+                                    @if (!string.IsNullOrWhiteSpace(exercise.EasierAlternative) || !string.IsNullOrWhiteSpace(exercise.HarderAlternative))
+                                    {
+                                        <p class="exercise-alternatives">
+                                            @if (!string.IsNullOrWhiteSpace(exercise.EasierAlternative))
+                                            {
+                                                <span>Easier: @exercise.EasierAlternative</span>
+                                            }
+                                            @if (!string.IsNullOrWhiteSpace(exercise.HarderAlternative))
+                                            {
+                                                <span>Progress to: @exercise.HarderAlternative</span>
+                                            }
+                                        </p>
+                                    }
+                                    @if (!string.IsNullOrWhiteSpace(exercise.ProgressionEvidence))
+                                    {
+                                        <p class="exercise-progression">@exercise.ProgressionEvidence</p>
+                                    }
+                                    <div class="exercise-draft-actions">
+                                        <button class="text-button" type="button" @onclick="() => AddSet(exercise)">+ Add set</button>
+                                        @if (exercise.Sets.Count > 1)
+                                        {
+                                            <button class="text-button" type="button" @onclick="() => RemoveLastSet(exercise)">Remove last set</button>
+                                        }
+                                    </div>
+                                </article>
+                            }
+                        </div>
+                    }
+
+                    <details class="exercise-builder">
+                        <summary>Add an exercise</summary>
+                        <div class="form-grid exercise-builder-grid">
+                            <label class="form-field form-field-wide">
+                                <span>Exercise name</span>
+                                <InputText class="form-control" @bind-Value="NewExerciseName" list="exercise-library" placeholder="Choose or enter an exercise" />
+                                <datalist id="exercise-library">
+                                    @foreach (var name in ExerciseLibrary)
+                                    {
+                                        <option value="@name"></option>
+                                    }
+                                </datalist>
+                            </label>
+                            <label class="form-field">
+                                <span>Target sets</span>
+                                <InputNumber class="form-control" min="1" max="50" @bind-Value="NewExerciseSets" />
+                            </label>
+                            <label class="form-field">
+                                <span>Reps per set (0 for a hold)</span>
+                                <InputNumber class="form-control" min="0" max="1000" @bind-Value="NewExerciseRepetitions" />
+                            </label>
+                            <label class="form-field">
+                                <span>Hold seconds (0 for reps)</span>
+                                <InputNumber class="form-control" min="0" max="3600" @bind-Value="NewExerciseHoldSeconds" />
+                            </label>
+                            <label class="set-complete per-side-option"><InputCheckbox @bind-Value="NewExercisePerSide" /><span>Record reps per side</span></label>
+                        </div>
+                        <button class="button button-secondary" type="button" @onclick="AddExercise">Add exercise</button>
+                    </details>
+                </section>
+
+                <section class="rest-timer" aria-label="Rest timer">
+                    <div class="rest-timer-copy">
+                        <p class="eyebrow">BETWEEN SETS</p>
+                        <h3>Rest timer</h3>
+                        <p class="muted">Timer stops automatically if you leave this page.</p>
+                    </div>
+                    <label class="rest-duration">
+                        <span>Duration</span>
+                        <InputSelect class="form-control" @bind-Value="RestDurationSeconds">
+                            <option value="30">30 sec</option>
+                            <option value="45">45 sec</option>
+                            <option value="60">60 sec</option>
+                            <option value="75">75 sec</option>
+                            <option value="90">90 sec</option>
+                            <option value="105">105 sec</option>
+                            <option value="120">2 min</option>
+                            <option value="150">2 min 30 sec</option>
+                            <option value="180">3 min</option>
+                        </InputSelect>
+                    </label>
+                    @if (IsRestTimerRunning)
+                    {
+                        <output class="timer-display" aria-live="polite">@FormatTime(RestSecondsRemaining)</output>
+                        <button class="button button-secondary" type="button" @onclick="StopRestTimer">Stop</button>
+                    }
+                    else
+                    {
+                        <button class="button button-secondary" type="button" @onclick="StartRestTimerAsync">Start timer</button>
+                    }
+                </section>
+
+                <div class="form-actions">
+                    @if (EditingId.HasValue)
+                    {
+                        <button class="button button-secondary" type="button" @onclick="CancelEdit">Cancel</button>
+                    }
+                    <button class="button button-primary" type="submit">@(EditingId.HasValue ? "Save changes" : "Save workout")</button>
+                </div>
+            </EditForm>
+        </section>
+
+        <section class="recent-section" aria-labelledby="workout-history-title">
+            <div class="section-heading">
+                <div><p class="eyebrow">ON THIS DEVICE</p><h2 id="workout-history-title">Workout history</h2></div>
+                <span class="week-total">@WorkoutEntries.Count workout(s)</span>
+            </div>
+            @if (WorkoutEntries.Count == 0)
+            {
+                <div class="empty-state"><p>No workouts yet. Your saved workouts will appear here.</p></div>
+            }
+            else
+            {
+                <div class="history-list">
+                    @foreach (var entry in WorkoutEntries)
+                    {
+                        <article class="history-row" @key="entry.Id">
+                            <div class="recent-icon workout-icon" aria-hidden="true">↗</div>
+                            <div class="recent-details">
+                                <div class="recent-title-row"><h3>@entry.WorkoutName</h3><span class="grade-pill">@entry.ExerciseCount exercise(s)</span></div>
+                                <p>@entry.Date.ToString("MMM d, yyyy") · @entry.DurationMinutes min · @entry.Sets sets · @entry.Repetitions reps · RPE @entry.Rpe</p>
+                                @if (entry.ExerciseDetails.Count > 0)
+                                {
+                                    <ul class="logged-exercise-list">
+                                        @foreach (var exercise in entry.ExerciseDetails)
+                                        {
+                                            <li>
+                                                <strong>@exercise.Name</strong><span>@SetHistoryText(exercise)</span>
+                                                <small>Rest target: @exercise.RestSeconds sec between sets</small>
+                                                @if (!string.IsNullOrWhiteSpace(exercise.TechniqueCue))
+                                                {
+                                                    <small>@exercise.TechniqueCue</small>
+                                                }
+                                                @if (!string.IsNullOrWhiteSpace(exercise.EasierAlternative) || !string.IsNullOrWhiteSpace(exercise.HarderAlternative))
+                                                {
+                                                    <small>
+                                                        @if (!string.IsNullOrWhiteSpace(exercise.EasierAlternative))
+                                                        {
+                                                            <span>Easier: @exercise.EasierAlternative</span>
+                                                        }
+                                                        @if (!string.IsNullOrWhiteSpace(exercise.HarderAlternative))
+                                                        {
+                                                            <span> · Progress to: @exercise.HarderAlternative</span>
+                                                        }
+                                                    </small>
+                                                }
+                                                @if (!string.IsNullOrWhiteSpace(exercise.ProgressionEvidence))
+                                                {
+                                                    <small>@exercise.ProgressionEvidence</small>
+                                                }
+                                            </li>
+                                        }
+                                    </ul>
+                                }
+                                @if (!string.IsNullOrWhiteSpace(entry.WarmUp) || !string.IsNullOrWhiteSpace(entry.CoolDown) || !string.IsNullOrWhiteSpace(entry.Progression))
+                                {
+                                    <div class="logged-workout-guide">
+                                        @if (!string.IsNullOrWhiteSpace(entry.WarmUp)) { <p><strong>Warm-up:</strong> @entry.WarmUp</p> }
+                                        @if (!string.IsNullOrWhiteSpace(entry.CoolDown)) { <p><strong>Cool-down:</strong> @entry.CoolDown</p> }
+                                        @if (!string.IsNullOrWhiteSpace(entry.Progression)) { <p><strong>Progression:</strong> @entry.Progression</p> }
+                                    </div>
+                                }
+                                @if (!string.IsNullOrWhiteSpace(entry.Notes))
+                                {
+                                    <p class="history-note">@entry.Notes</p>
+                                }
+                            </div>
+                            <div class="history-actions">
+                                <button class="text-button" type="button" @onclick="() => Edit(entry)">Edit</button>
+                                <button class="icon-button" type="button" aria-label="@($"Delete {entry.WorkoutName}")" @onclick="() => DeleteAsync(entry)">×</button>
+                            </div>
+                        </article>
+                    }
+                </div>
+            }
+        </section>
+    }
+</section>
+
+@code {
+    private static readonly string[] ExerciseLibrary =
+    [
+        "Push-ups", "Close-grip push-ups", "Pike push-ups", "Bodyweight squats",
+        "Reverse lunges", "Glute bridges", "Planks", "Hollow body holds",
+        "Dead bugs", "Calf raises", "Prone reverse snow angels", "Pull-ups",
+        "Muscle-ups", "Dips", "L-sits", "Front lever", "Planche"
+    ];
+
+    private TrainingData? Data { get; set; }
+    private WorkoutForm Form { get; set; } = new();
+    private List<ExerciseDraft> ExerciseDrafts { get; set; } = [];
+    private bool IsLoading { get; set; } = true;
+    private bool IsDisposed { get; set; }
+    private Guid? EditingId { get; set; }
+    private string? ErrorMessage { get; set; }
+    private string? SuccessMessage { get; set; }
+    private string NewExerciseName { get; set; } = string.Empty;
+    private int NewExerciseSets { get; set; } = 3;
+    private int NewExerciseRepetitions { get; set; } = 10;
+    private int NewExerciseHoldSeconds { get; set; }
+    private bool NewExercisePerSide { get; set; }
+    private int RestDurationSeconds { get; set; } = 60;
+    private int RestSecondsRemaining { get; set; }
+    private CancellationTokenSource? RestTimerCancellation { get; set; }
+    private bool IsRestTimerRunning => RestTimerCancellation is not null;
+    private int DraftSetCount => ExerciseDrafts.Sum(exercise => exercise.Sets.Count);
+    private int CompletedSetCount => ExerciseDrafts.Sum(exercise => exercise.Sets.Count(set => set.Completed));
+
+    private List<TrainingEntry> WorkoutEntries => Data?.Entries
+        .Where(entry => entry.Kind == TrainingKind.Workout)
+        .OrderByDescending(entry => entry.Date)
+        .ToList() ?? [];
+
+    private IReadOnlyList<CalisthenicsRecommendation> Recommendations =>
+        CalisthenicsWorkoutRecommender.Recommend(
+            Data?.Profile ?? new UserProfile(),
+            Data?.Entries ?? [],
+            DateTime.Today);
+
+    protected override async Task OnInitializedAsync()
+    {
+        try { Data = await Store.LoadAsync(); }
+        catch (JSException exception) { ErrorMessage = $"Could not load local data: {exception.Message}"; }
+        finally { IsLoading = false; }
+    }
+
+    private async Task SelectRecommendation(CalisthenicsRecommendation recommendation)
+    {
+        EditingId = null;
+        SuccessMessage = null;
+        ErrorMessage = null;
+        Form = new WorkoutForm
+        {
+            WorkoutName = recommendation.Name,
+            Date = DateTime.Today,
+            DurationMinutes = recommendation.DurationMinutes,
+            Rpe = 5,
+            ExerciseCount = recommendation.Exercises.Count,
+            Sets = recommendation.Exercises.Sum(exercise => exercise.Sets),
+            Repetitions = recommendation.Exercises.Sum(exercise => exercise.Sets * exercise.Repetitions),
+            WarmUp = recommendation.WarmUp,
+            CoolDown = recommendation.CoolDown,
+            Progression = recommendation.Progression
+        };
+        RestDurationSeconds = (int)Math.Round(recommendation.Exercises.Average(exercise => exercise.RestSeconds) / 15d) * 15;
+        ExerciseDrafts = recommendation.Exercises.Select(exercise => new ExerciseDraft
+        {
+            Name = exercise.Name,
+            TargetSets = exercise.Sets,
+            TargetRepetitions = exercise.Repetitions,
+            TargetHoldSeconds = exercise.HoldSeconds,
+            PerSide = exercise.PerSide,
+            Note = exercise.Note,
+            RestSeconds = exercise.RestSeconds,
+            TechniqueCue = exercise.TechniqueCue,
+            EasierAlternative = exercise.EasierAlternative,
+            HarderAlternative = exercise.HarderAlternative,
+            ProgressionEvidence = exercise.ProgressionEvidence,
+            Sets = Enumerable.Range(1, exercise.Sets)
+                .Select(number => new LoggedExerciseSet
+                {
+                    Number = number,
+                    Repetitions = exercise.Repetitions,
+                    HoldSeconds = exercise.HoldSeconds
+                }).ToList()
+        }).ToList();
+
+        try { await JS.InvokeVoidAsync("repForgeUi.scrollToWorkoutForm"); }
+        catch (JSException exception) { ErrorMessage = $"The workout was selected, but the form could not be brought into view: {exception.Message}"; }
+    }
+
+    private void AddExercise()
+    {
+        var name = NewExerciseName.Trim();
+        if (string.IsNullOrWhiteSpace(name) || name.Length > 80)
+        {
+            ErrorMessage = "Enter an exercise name of 1–80 characters.";
+            return;
+        }
+        if (ExerciseDrafts.Count >= 30)
+        {
+            ErrorMessage = "A workout can contain up to 30 exercises.";
+            return;
+        }
+        if (NewExerciseSets is < 1 or > 50
+            || NewExerciseRepetitions is < 0 or > 1000
+            || NewExerciseHoldSeconds is < 0 or > 3600
+            || ((NewExerciseRepetitions == 0) == (NewExerciseHoldSeconds == 0)))
+        {
+            ErrorMessage = "Enter between 1 and 50 sets, and a valid rep target or hold time.";
+            return;
+        }
+
+        ExerciseDrafts.Add(new ExerciseDraft
+        {
+            Name = name,
+            TargetSets = NewExerciseSets,
+            TargetRepetitions = NewExerciseRepetitions,
+            TargetHoldSeconds = NewExerciseHoldSeconds,
+            PerSide = NewExercisePerSide,
+            Sets = Enumerable.Range(1, NewExerciseSets).Select(number => new LoggedExerciseSet
+            {
+                Number = number,
+                Repetitions = NewExerciseRepetitions,
+                HoldSeconds = NewExerciseHoldSeconds
+            }).ToList()
+        });
+        Form.ExerciseCount = ExerciseDrafts.Count;
+        NewExerciseName = string.Empty;
+        NewExerciseSets = 3;
+        NewExerciseRepetitions = 10;
+        NewExerciseHoldSeconds = 0;
+        NewExercisePerSide = false;
+        ErrorMessage = null;
+    }
+
+    private void RemoveExercise(ExerciseDraft exercise)
+    {
+        ExerciseDrafts.Remove(exercise);
+        Form.ExerciseCount = ExerciseDrafts.Count;
+    }
+
+    private void AddSet(ExerciseDraft exercise)
+    {
+        if (exercise.Sets.Count >= 50)
+        {
+            ErrorMessage = $"{exercise.Name} already has the maximum of 50 sets.";
+            return;
+        }
+        exercise.Sets.Add(new LoggedExerciseSet
+        {
+            Number = exercise.Sets.Count + 1,
+            Repetitions = exercise.TargetRepetitions,
+            HoldSeconds = exercise.TargetHoldSeconds
+        });
+        exercise.TargetSets = exercise.Sets.Count;
+        ErrorMessage = null;
+    }
+
+    private void RemoveLastSet(ExerciseDraft exercise)
+    {
+        if (exercise.Sets.Count <= 1) return;
+        exercise.Sets.RemoveAt(exercise.Sets.Count - 1);
+        exercise.TargetSets = exercise.Sets.Count;
+    }
+
+    private async Task SaveWorkoutAsync()
+    {
+        if (Data is null) return;
+
+        var detailed = ExerciseDrafts.Count > 0;
+        if (detailed && ExerciseDrafts.Any(exercise => exercise.Sets.Count == 0
+                || exercise.Sets.Any(set => set.Repetitions is < 0 or > 1000 || set.HoldSeconds is < 0 or > 3600)))
+        {
+            ErrorMessage = "Check each exercise set: values must be within the allowed range.";
+            return;
+        }
+
+        var details = detailed
+            ? ExerciseDrafts.Select(exercise => new LoggedExercise
+            {
+                Name = exercise.Name.Trim(),
+                TargetSets = exercise.TargetSets,
+                TargetRepetitions = exercise.TargetRepetitions,
+                TargetHoldSeconds = exercise.TargetHoldSeconds,
+                PerSide = exercise.PerSide,
+                Note = exercise.Note.Trim(),
+                RestSeconds = exercise.RestSeconds,
+                TechniqueCue = exercise.TechniqueCue.Trim(),
+                EasierAlternative = exercise.EasierAlternative.Trim(),
+                HarderAlternative = exercise.HarderAlternative.Trim(),
+                ProgressionEvidence = exercise.ProgressionEvidence.Trim(),
+                Sets = exercise.Sets.Select(set => new LoggedExerciseSet
+                {
+                    Number = set.Number,
+                    Repetitions = set.Repetitions,
+                    HoldSeconds = set.HoldSeconds,
+                    Completed = set.Completed
+                }).ToList()
+            }).ToList()
+            : [];
+        var completedSets = details.SelectMany(exercise => exercise.Sets).Where(set => set.Completed).ToList();
+        var repetitions = details.Sum(exercise => exercise.Sets
+            .Where(set => set.Completed)
+            .Sum(set => set.Repetitions * (exercise.PerSide ? 2 : 1)));
+
+        var entry = new TrainingEntry
+        {
+            Id = EditingId ?? Guid.NewGuid(),
+            Kind = TrainingKind.Workout,
+            Date = Form.Date.Date,
+            DurationMinutes = Form.DurationMinutes,
+            Rpe = Form.Rpe,
+            Notes = Form.Notes.Trim(),
+            WorkoutName = Form.WorkoutName.Trim(),
+            ExerciseCount = detailed ? details.Count : Form.ExerciseCount,
+            Sets = detailed ? completedSets.Count : Form.Sets,
+            Repetitions = detailed ? repetitions : Form.Repetitions,
+            ExerciseDetails = details,
+            WarmUp = Form.WarmUp.Trim(),
+            CoolDown = Form.CoolDown.Trim(),
+            Progression = Form.Progression.Trim()
+        };
+
+        var previousIndex = Data.Entries.FindIndex(item => item.Id == entry.Id);
+        var previous = previousIndex >= 0 ? Data.Entries[previousIndex] : null;
+        if (previousIndex >= 0) Data.Entries[previousIndex] = entry;
+        else Data.Entries.Add(entry);
+
+        try
+        {
+            await Store.SaveAsync(Data);
+            EditingId = null;
+            ResetForm();
+            SuccessMessage = "Workout saved on this device.";
+            ErrorMessage = null;
+        }
+        catch (Exception exception) when (exception is JSException or InvalidDataException)
+        {
+            if (previousIndex >= 0) Data.Entries[previousIndex] = previous!;
+            else Data.Entries.Remove(entry);
+            ErrorMessage = $"Could not save this workout: {exception.Message}";
+        }
+    }
+
+    private void Edit(TrainingEntry entry)
+    {
+        EditingId = entry.Id;
+        SuccessMessage = null;
+        ErrorMessage = null;
+        Form = new WorkoutForm
+        {
+            WorkoutName = entry.WorkoutName,
+            Date = entry.Date,
+            DurationMinutes = entry.DurationMinutes,
+            Rpe = entry.Rpe,
+            Notes = entry.Notes,
+            ExerciseCount = entry.ExerciseCount,
+            Sets = entry.Sets,
+            Repetitions = entry.Repetitions,
+            WarmUp = entry.WarmUp,
+            CoolDown = entry.CoolDown,
+            Progression = entry.Progression
+        };
+        ExerciseDrafts = entry.ExerciseDetails.Select(exercise => new ExerciseDraft
+        {
+            Name = exercise.Name,
+            TargetSets = exercise.TargetSets,
+            TargetRepetitions = exercise.TargetRepetitions,
+            TargetHoldSeconds = exercise.TargetHoldSeconds,
+            PerSide = exercise.PerSide,
+            Note = exercise.Note,
+            RestSeconds = exercise.RestSeconds,
+            TechniqueCue = exercise.TechniqueCue,
+            EasierAlternative = exercise.EasierAlternative,
+            HarderAlternative = exercise.HarderAlternative,
+            ProgressionEvidence = exercise.ProgressionEvidence,
+            Sets = exercise.Sets.Select(set => new LoggedExerciseSet
+            {
+                Number = set.Number,
+                Repetitions = set.Repetitions,
+                HoldSeconds = set.HoldSeconds,
+                Completed = set.Completed
+            }).ToList()
+        }).ToList();
+    }
+
+    private async Task DeleteAsync(TrainingEntry entry)
+    {
+        if (Data is null) return;
+        Data.Entries.Remove(entry);
+        try
+        {
+            await Store.SaveAsync(Data);
+            if (EditingId == entry.Id) CancelEdit();
+            SuccessMessage = "Workout deleted.";
+            ErrorMessage = null;
+        }
+        catch (Exception exception) when (exception is JSException or InvalidDataException)
+        {
+            Data.Entries.Add(entry);
+            ErrorMessage = $"Could not delete this workout: {exception.Message}";
+        }
+    }
+
+    private void CancelEdit()
+    {
+        EditingId = null;
+        ResetForm();
+        ErrorMessage = null;
+        SuccessMessage = null;
+    }
+
+    private void ResetForm()
+    {
+        Form = new WorkoutForm();
+        ExerciseDrafts = [];
+    }
+
+    private async Task StartRestTimerAsync()
+    {
+        RestTimerCancellation?.Cancel();
+        var cancellation = new CancellationTokenSource();
+        RestTimerCancellation = cancellation;
+        RestSecondsRemaining = RestDurationSeconds;
+        try
+        {
+            while (RestSecondsRemaining > 0)
+            {
+                await Task.Delay(TimeSpan.FromSeconds(1), cancellation.Token);
+                RestSecondsRemaining--;
+                await InvokeAsync(StateHasChanged);
+            }
+        }
+        catch (OperationCanceledException) { }
+        finally
+        {
+            if (ReferenceEquals(RestTimerCancellation, cancellation)) RestTimerCancellation = null;
+            cancellation.Dispose();
+            if (!IsDisposed) await InvokeAsync(StateHasChanged);
+        }
+    }
+
+    private void StopRestTimer()
+    {
+        RestSecondsRemaining = 0;
+        RestTimerCancellation?.Cancel();
+    }
+
+    private static string FormatTime(int seconds) => $"{seconds / 60:00}:{seconds % 60:00}";
+    private static string PrescriptionText(ExercisePrescription exercise) =>
+        $"{exercise.Sets} × {(exercise.HoldSeconds > 0 ? $"{exercise.HoldSeconds}s hold" : $"{exercise.Repetitions} reps")} · {exercise.RestSeconds}s rest";
+    private static string TargetText(ExerciseDraft exercise) =>
+        $"{exercise.TargetSets} × {(exercise.TargetHoldSeconds > 0 && exercise.TargetRepetitions == 0 ? $"{exercise.TargetHoldSeconds}s hold" : $"{exercise.TargetRepetitions} reps")}";
+
+    private static string SetHistoryText(LoggedExercise exercise) => string.Join(" · ", exercise.Sets.Select(set =>
+        set.Completed
+            ? set.HoldSeconds > 0 ? $"Set {set.Number}: {set.HoldSeconds}s" : $"Set {set.Number}: {set.Repetitions} reps"
+            : $"Set {set.Number}: skipped"));
+
+    public void Dispose()
+    {
+        IsDisposed = true;
+        RestTimerCancellation?.Cancel();
+    }
+
+    private sealed class ExerciseDraft
+    {
+        public string Name { get; set; } = string.Empty;
+        public int TargetSets { get; set; }
+        public int TargetRepetitions { get; set; }
+        public int TargetHoldSeconds { get; set; }
+        public bool PerSide { get; set; }
+        public string Note { get; set; } = string.Empty;
+        public int RestSeconds { get; set; } = 60;
+        public string TechniqueCue { get; set; } = string.Empty;
+        public string EasierAlternative { get; set; } = string.Empty;
+        public string HarderAlternative { get; set; } = string.Empty;
+        public string ProgressionEvidence { get; set; } = string.Empty;
+        public List<LoggedExerciseSet> Sets { get; set; } = [];
+    }
+
+    private sealed class WorkoutForm
+    {
+        [Required, StringLength(60)]
+        public string WorkoutName { get; set; } = string.Empty;
+
+        public DateTime Date { get; set; } = DateTime.Today;
+
+        [Range(0, 1440)]
+        public int DurationMinutes { get; set; } = 45;
+
+        [Range(1, 10)]
+        public int Rpe { get; set; } = 5;
+
+        [Range(0, 30)]
+        public int ExerciseCount { get; set; }
+
+        [Range(0, 1000)]
+        public int Sets { get; set; }
+
+        [Range(0, 10000)]
+        public int Repetitions { get; set; }
+
+        [StringLength(1000)]
+        public string Notes { get; set; } = string.Empty;
+
+        [StringLength(500)]
+        public string WarmUp { get; set; } = string.Empty;
+
+        [StringLength(500)]
+        public string CoolDown { get; set; } = string.Empty;
+
+        [StringLength(500)]
+        public string Progression { get; set; } = string.Empty;
+    }
+}

@@ -1,0 +1,7 @@
+bin/
+obj/
+publish/
+site/
+.vs/
+*.user
+*.suo

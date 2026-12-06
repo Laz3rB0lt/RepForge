@@ -1,0 +1,410 @@
+@page "/"
+@inject TrainingDataStore Store
+@inject IJSRuntime JS
+
+<PageTitle>Dashboard | RepForge</PageTitle>
+
+@if (IsLoading)
+{
+    <p class="muted">Loading your training log…</p>
+}
+else if (Data is not null)
+{
+    <section class="dashboard">
+        <header class="page-heading">
+            <div>
+                <p class="eyebrow">@DateTime.Today.ToString("dddd, MMMM d")</p>
+                <h1>Good to see you, @Data.Profile.Name<span class="accent">.</span></h1>
+                <p class="muted">Your training, your pace. Everything here stays on this device.</p>
+            </div>
+            <span class="desktop-profile">@Initial</span>
+        </header>
+
+        @if (!string.IsNullOrEmpty(ErrorMessage))
+        {
+            <p class="feedback feedback-error" role="alert">@ErrorMessage</p>
+        }
+        @if (!string.IsNullOrEmpty(SuccessMessage))
+        {
+            <p class="feedback feedback-success" role="status">@SuccessMessage</p>
+        }
+
+        <section class="today-card" aria-labelledby="today-title">
+            <div class="today-copy">
+                <div class="today-label"><span class="live-dot"></span> TODAY'S PLAN</div>
+                <h2 id="today-title">@TodayFocus</h2>
+                <p>@TodayDescription</p>
+                @if (TodayFocus.Contains("Climbing", StringComparison.OrdinalIgnoreCase))
+                {
+                    <a class="button button-light" href="climbing">Log a climbing session <span aria-hidden="true">→</span></a>
+                }
+                else if (TodayFocus.Contains("Calisthenics", StringComparison.OrdinalIgnoreCase))
+                {
+                    <a class="button button-light" href="workouts">Log a workout <span aria-hidden="true">→</span></a>
+                }
+                else
+                {
+                    <a class="button button-light" href="workouts">Log activity <span aria-hidden="true">→</span></a>
+                }
+            </div>
+            <div class="today-illustration" aria-hidden="true">
+                <div class="orbit orbit-one"></div>
+                <div class="orbit orbit-two"></div>
+                <div class="summit">▲</div>
+            </div>
+            <span class="today-watermark" aria-hidden="true">RF</span>
+        </section>
+
+        <div class="stat-grid" aria-label="Training summary">
+            <article class="stat-card">
+                <span class="stat-icon red-icon" aria-hidden="true">↗</span>
+                <div><p class="stat-label">SESSIONS THIS WEEK</p><p class="stat-value">@SessionsThisWeek <span>/ @PlannedSessions</span></p></div>
+                <span class="stat-note">From your saved training log</span>
+            </article>
+            <article class="stat-card">
+                <span class="stat-icon amber-icon" aria-hidden="true">✦</span>
+                <div><p class="stat-label">BEST BOULDER</p><p class="stat-value">@(BestBoulder ?? "—")</p></div>
+                <span class="stat-note">Based on your logged sessions</span>
+            </article>
+            <article class="stat-card">
+                <span class="stat-icon green-icon" aria-hidden="true">⌁</span>
+                <div><p class="stat-label">TOTAL SESSIONS</p><p class="stat-value">@Data.Entries.Count</p></div>
+                <span class="stat-note">Saved on this device</span>
+            </article>
+        </div>
+
+        <div class="dashboard-columns">
+            <section class="panel week-panel" aria-labelledby="week-title">
+                <div class="section-heading">
+                    <div>
+                        <p class="eyebrow">YOUR ROUTINE</p>
+                        <h2 id="week-title">This week</h2>
+                    </div>
+                    <button class="text-button" type="button" @onclick="ToggleSchedule">
+                        @(EditingSchedule ? "Done" : "Edit schedule")
+                    </button>
+                </div>
+                <div class="week-strip">
+                    @for (var index = 0; index < DayNames.Length; index++)
+                    {
+                        var dayIndex = index;
+                        var completed = HasTrainingOn(WeekStart.AddDays(dayIndex));
+                        var today = ((int)DateTime.Today.DayOfWeek + 6) % 7 == dayIndex;
+                        <div class="week-day @(today ? "is-today" : string.Empty)">
+                            <span class="day-name">@DayNames[dayIndex]</span>
+                            @if (EditingSchedule)
+                            {
+                                <select class="day-select" aria-label="@($"{DayNames[dayIndex]} activity")"
+                                        value="@Data.Schedule.Activities[dayIndex]"
+                                        @onchange="args => SetScheduleDay(dayIndex, args.Value?.ToString())">
+                                    @foreach (var option in ScheduleOptions)
+                                    {
+                                        <option value="@option">@option</option>
+                                    }
+                                </select>
+                            }
+                            else
+                            {
+                                <span class="day-mark @(completed ? "is-done" : IsRecovery(Data.Schedule.Activities[dayIndex]) ? "is-rest" : string.Empty)"
+                                      aria-label="@Data.Schedule.Activities[dayIndex]">
+                                    @(completed ? "✓" : IsRecovery(Data.Schedule.Activities[dayIndex]) ? "·" : "○")
+                                </span>
+                                <span class="day-activity">@Data.Schedule.Activities[dayIndex]</span>
+                            }
+                        </div>
+                    }
+                </div>
+                @if (EditingSchedule)
+                {
+                    <button class="button button-primary small-action" type="button" @onclick="SaveScheduleAsync">Save schedule</button>
+                }
+                else
+                {
+                    <div class="week-progress"><span style="width: @ProgressPercent%"></span></div>
+                    <p class="panel-caption">@SessionsThisWeek session(s) logged this week · @PlannedSessions planned</p>
+                }
+            </section>
+
+            <section class="panel coach-panel" aria-labelledby="coach-title">
+                <div class="section-heading">
+                    <div><p class="eyebrow">COACH'S NOTE</p><h2>A useful nudge</h2></div>
+                    <span class="coach-spark" aria-hidden="true">✳</span>
+                </div>
+                <p class="coach-message">@CoachMessage</p>
+                <p class="coach-reason"><span aria-hidden="true">ⓘ</span> @CoachReason</p>
+            </section>
+        </div>
+
+        <section class="recent-section" aria-labelledby="recent-title">
+            <div class="section-heading">
+                <div><p class="eyebrow">YOUR TRAINING LOG</p><h2 id="recent-title">Recent sessions</h2></div>
+                <span class="week-total">@Data.Entries.Count saved</span>
+            </div>
+            @if (Data.Entries.Count == 0)
+            {
+                <div class="empty-state">
+                    <p>No sessions yet. Start with today, or add an older session from the log form.</p>
+                    <div class="quick-actions">
+                        <a class="button button-primary" href="climbing">＋ Log a climb</a>
+                        <a class="button button-secondary" href="workouts">＋ Log a workout</a>
+                    </div>
+                </div>
+            }
+            else
+            {
+                <div class="recent-grid">
+                    @foreach (var entry in Data.Entries.OrderByDescending(item => item.Date).Take(4))
+                    {
+                        <article class="recent-card">
+                            <div class="recent-icon @(entry.Kind == TrainingKind.Climbing ? "climb-icon" : "strength-icon")" aria-hidden="true">
+                                @(entry.Kind == TrainingKind.Climbing ? "↗" : "⌁")
+                            </div>
+                            <div class="recent-details">
+                                <div class="recent-title-row">
+                                    <h3>@EntryTitle(entry)</h3>
+                                    <span class="@(entry.Kind == TrainingKind.Climbing ? "grade-pill" : "volume-pill")">
+                                        @(entry.Kind == TrainingKind.Climbing ? entry.Grade : $"{entry.DurationMinutes} min")
+                                    </span>
+                                </div>
+                                <p>@entry.Date.ToString("MMM d, yyyy") <span class="separator">·</span> @EntrySummary(entry)</p>
+                            </div>
+                            <a class="text-link" href="@(entry.Kind == TrainingKind.Climbing ? "climbing" : "workouts")">View log</a>
+                        </article>
+                    }
+                </div>
+            }
+        </section>
+
+        <section class="panel settings-panel" aria-labelledby="settings-title">
+            <div class="section-heading">
+                <div><p class="eyebrow">YOUR APP</p><h2 id="settings-title">Profile &amp; backup</h2></div>
+            </div>
+            <div class="settings-grid">
+                <form class="profile-form" @onsubmit="SaveProfileAsync" @onsubmit:preventDefault>
+                    <label class="field-label" for="profile-name">Your name</label>
+                    <div class="inline-field">
+                        <input id="profile-name" class="form-control" maxlength="40" @bind="Data.Profile.Name" />
+                        <button class="button button-secondary" type="submit">Save profile</button>
+                    </div>
+                    <fieldset class="equipment-settings">
+                        <legend class="field-label">Available equipment</legend>
+                        <p class="panel-caption">Choose what you can use. Workout recommendations update after you save.</p>
+                        <div class="equipment-grid">
+                            @foreach (var option in EquipmentCatalog.Options)
+                            {
+                                <label class="equipment-option @(Data.Profile.Equipment.Contains(option.Id) ? "is-selected" : string.Empty)">
+                                    <input type="checkbox"
+                                           checked="@Data.Profile.Equipment.Contains(option.Id)"
+                                           @onchange="args => SetEquipment(option.Id, args.Value)" />
+                                    <span>@option.Name</span>
+                                </label>
+                            }
+                        </div>
+                    </fieldset>
+                </form>
+                <div>
+                    <p class="field-label">Training data backup</p>
+                    <div class="backup-actions">
+                        <button class="button button-secondary" type="button" @onclick="ExportBackupAsync">Export JSON</button>
+                        <label class="button button-secondary file-button">
+                            Import JSON
+                            <InputFile OnChange="ImportBackupAsync" accept=".json,application/json" />
+                        </label>
+                    </div>
+                    <p class="panel-caption">Your records stay in this browser. Export a backup before clearing site data or changing devices.</p>
+                </div>
+            </div>
+        </section>
+    </section>
+}
+
+@code {
+    private static readonly string[] DayNames = ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"];
+    private static readonly string[] ScheduleOptions = ["Climbing", "Calisthenics A", "Calisthenics B", "Recovery"];
+    private static readonly string[] BoulderGrades = ["4", "4+", "5", "5+", "6A", "6A+", "6B", "6B+", "6C", "6C+", "7A", "7A+", "7B", "7B+", "7C", "7C+", "8A", "8A+", "8B", "8B+"];
+
+    private TrainingData? Data { get; set; }
+    private bool IsLoading { get; set; } = true;
+    private bool EditingSchedule { get; set; }
+    private string? ErrorMessage { get; set; }
+    private string? SuccessMessage { get; set; }
+
+    private DateTime WeekStart
+    {
+        get
+        {
+            var today = DateTime.Today;
+            return today.AddDays(-(((int)today.DayOfWeek + 6) % 7));
+        }
+    }
+
+    private string Initial => string.IsNullOrWhiteSpace(Data?.Profile.Name) ? "A" : Data.Profile.Name[..1].ToUpperInvariant();
+    private string TodayFocus => Data?.Schedule.Activities[((int)DateTime.Today.DayOfWeek + 6) % 7] ?? "Training";
+    private string TodayDescription => IsRecovery(TodayFocus) ? "Recovery is part of the plan. Take it easy or log an activity if you trained." : "Your plan is ready when you are. Log the session when you finish.";
+    private int SessionsThisWeek => Data?.Entries.Count(entry => entry.Date.Date >= WeekStart && entry.Date.Date < WeekStart.AddDays(7)) ?? 0;
+    private int PlannedSessions => Data?.Schedule.Activities.Count(activity => !IsRecovery(activity)) ?? 0;
+    private int ProgressPercent => PlannedSessions == 0 ? 0 : Math.Min(100, SessionsThisWeek * 100 / PlannedSessions);
+    private string? BestBoulder => Data?.Entries
+        .Where(entry => entry.Kind == TrainingKind.Climbing && entry.Discipline == ClimbingDiscipline.Bouldering && !string.IsNullOrWhiteSpace(entry.Grade))
+        .OrderByDescending(entry => GradeRank(entry.Grade))
+        .Select(entry => entry.Grade)
+        .FirstOrDefault();
+
+    private string CoachMessage => Data is null || Data.Entries.Count == 0
+        ? "Your log is ready. Add a session and I can start reflecting on your training patterns."
+        : SessionsThisWeek >= 4
+            ? $"You’ve logged {SessionsThisWeek} sessions this week. Consider keeping your next planned recovery day easy."
+            : $"You’ve logged {SessionsThisWeek} session(s) this week. Keep recording sessions to build a useful picture of your routine.";
+
+    private string CoachReason => Data is null || Data.Entries.Count == 0
+        ? "No training entries have been logged yet"
+        : "Based only on the sessions and schedule saved on this device";
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            Data = await Store.LoadAsync();
+            await Store.SaveAsync(Data);
+        }
+        catch (JSException exception)
+        {
+            ErrorMessage = $"Could not load local training data: {exception.Message}";
+        }
+        finally
+        {
+            IsLoading = false;
+        }
+    }
+
+    private bool HasTrainingOn(DateTime day) => Data?.Entries.Any(entry => entry.Date.Date == day.Date) ?? false;
+    private static bool IsRecovery(string value) => value.Equals("Recovery", StringComparison.OrdinalIgnoreCase);
+    private void ToggleSchedule() => EditingSchedule = !EditingSchedule;
+
+    private void SetScheduleDay(int index, string? value)
+    {
+        if (Data is not null && index is >= 0 and < 7 && !string.IsNullOrWhiteSpace(value))
+        {
+            Data.Schedule.Activities[index] = value;
+        }
+    }
+
+    private async Task SaveScheduleAsync()
+    {
+        if (Data is null) return;
+        if (await SaveAsync("Schedule saved.")) EditingSchedule = false;
+    }
+
+    private async Task SaveProfileAsync()
+    {
+        if (Data is null) return;
+        Data.Profile.Name = string.IsNullOrWhiteSpace(Data.Profile.Name) ? "Athlete" : Data.Profile.Name.Trim();
+        await SaveAsync("Profile saved.");
+    }
+
+    private void SetEquipment(string equipmentId, object? isChecked)
+    {
+        if (Data is null) return;
+        if (isChecked is true && !Data.Profile.Equipment.Contains(equipmentId))
+        {
+            Data.Profile.Equipment.Add(equipmentId);
+        }
+        else if (isChecked is false)
+        {
+            Data.Profile.Equipment.Remove(equipmentId);
+        }
+    }
+
+    private async Task<bool> SaveAsync(string success)
+    {
+        var data = Data;
+        if (data is null) return false;
+        try
+        {
+            await Store.SaveAsync(data);
+            ErrorMessage = null;
+            SuccessMessage = success;
+            return true;
+        }
+        catch (JSException exception)
+        {
+            ErrorMessage = $"Could not save your data: {exception.Message}";
+            SuccessMessage = null;
+            return false;
+        }
+    }
+
+    private async Task ExportBackupAsync()
+    {
+        if (Data is null) return;
+        try
+        {
+            await Store.DownloadBackupAsync(Store.Export(Data));
+            ErrorMessage = null;
+            SuccessMessage = "Backup downloaded.";
+        }
+        catch (JSException exception)
+        {
+            ErrorMessage = $"Could not create backup: {exception.Message}";
+        }
+    }
+
+    private async Task ImportBackupAsync(InputFileChangeEventArgs args)
+    {
+        var file = args.File;
+        if (file.Size > 2 * 1024 * 1024)
+        {
+            ErrorMessage = "Backup file is too large (maximum 2 MB).";
+            return;
+        }
+
+        if (Data is { Entries.Count: > 0 }
+            && !await JS.InvokeAsync<bool>("confirm", "Importing a backup replaces the training log currently saved on this device. Continue?"))
+        {
+            return;
+        }
+
+        try
+        {
+            await using var stream = file.OpenReadStream(2 * 1024 * 1024);
+            using var reader = new StreamReader(stream);
+            var json = await reader.ReadToEndAsync();
+            var imported = Store.Import(json);
+            await Store.SaveAsync(imported);
+            Data = imported;
+            ErrorMessage = null;
+            SuccessMessage = "Backup imported. The imported data replaced the current log.";
+        }
+        catch (Exception exception) when (exception is InvalidDataException or System.Text.Json.JsonException or IOException or JSException)
+        {
+            ErrorMessage = $"Backup import failed: {exception.Message}";
+            SuccessMessage = null;
+        }
+    }
+
+    private static int GradeRank(string grade)
+    {
+        var normalized = grade.Trim().ToUpperInvariant();
+        for (var index = 0; index < BoulderGrades.Length; index++)
+        {
+            if (BoulderGrades[index].Equals(normalized, StringComparison.OrdinalIgnoreCase))
+            {
+                return index;
+            }
+        }
+        return -1;
+    }
+
+    private static string EntryTitle(TrainingEntry entry) => entry.Kind == TrainingKind.Climbing
+        ? entry.Discipline switch
+        {
+            ClimbingDiscipline.Bouldering => "Bouldering session",
+            ClimbingDiscipline.Lead => "Lead climbing session",
+            _ => "Top rope session"
+        }
+        : entry.WorkoutName;
+
+    private static string EntrySummary(TrainingEntry entry) => entry.Kind == TrainingKind.Climbing
+        ? $"{entry.Sends} sends · {entry.Attempts} attempts · {entry.DurationMinutes} min"
+        : $"{entry.Sets} sets · {entry.Repetitions} reps · {entry.DurationMinutes} min";
+}
